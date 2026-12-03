@@ -194,7 +194,7 @@ public final class GameServer implements AutoCloseable {
             if (!standable(world, fresh)) {
                 // Someone built over the spawn point.
                 world.set(world.width / 2, world.height / 2, 0, Tile.GRASS);
-                broadcast(new ServerMessage.TileChanged(world.width / 2, world.height / 2, 0, Tile.GRASS.id));
+                announce(world.width / 2, world.height / 2, 0);
             }
             player = fresh;
             data.players().put(id, player);
@@ -202,7 +202,7 @@ public final class GameServer implements AutoCloseable {
         }
         session.id = id;
         session.sim = new Simulation(world, player);
-        session.connection.send(new ServerMessage.Welcome(id, TileCodec.encode(world)));
+        session.connection.send(new ServerMessage.Welcome(id, TileCodec.encodeForClient(world)));
         sendInventory(session);
     }
 
@@ -227,9 +227,24 @@ public final class GameServer implements AutoCloseable {
         }
         dirty = true;
         for (Actions.Change c : changes) {
-            broadcast(new ServerMessage.TileChanged(c.x(), c.y(), c.z(), c.tile().id));
+            announce(c.x(), c.y(), c.z());
         }
         sendInventory(actor);
+    }
+
+    /** Tells clients about a changed tile and any ore it uncovered or buried again. */
+    private void announce(int x, int y, int z) {
+        send(x, y, z);
+        int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] side : sides) {
+            if (data.world().get(x + side[0], y + side[1], z).isOre()) {
+                send(x + side[0], y + side[1], z);
+            }
+        }
+    }
+
+    private void send(int x, int y, int z) {
+        broadcast(new ServerMessage.TileChanged(x, y, z, data.world().shown(x, y, z).id));
     }
 
     private void sendInventory(Session session) {

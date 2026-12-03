@@ -50,6 +50,10 @@ public enum Tile {
         };
     }
 
+    public boolean isOre() {
+        return this == COAL_ORE || this == COPPER_ORE || this == IRON_ORE || this == MANA_CRYSTAL;
+    }
+
     public static Tile byId(String id) {
         for (Tile tile : values()) {
             if (tile.id.equals(id)) {

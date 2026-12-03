@@ -38,7 +38,10 @@ public final class Rules {
 
     public static boolean canBreak(World world, Player actor, Collection<Player> players,
             int x, int y, int z, Tool held) {
-        return suits(world.get(x, y, z), held)
+        // A solid block can only be reached from an open side: dig to it first.
+        Tile tile = world.get(x, y, z);
+        return suits(tile, held)
+                && (tile.walkable || world.exposed(x, y, z))
                 && canSetTile(world, actor, players, x, y, z, floorAfterBreaking(world, x, y, z));
     }
 

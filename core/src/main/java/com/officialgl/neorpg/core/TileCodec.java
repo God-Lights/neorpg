@@ -11,7 +11,17 @@ public final class TileCodec {
     private TileCodec() {
     }
 
+    /** The whole truth, for saving. */
     public static Encoded encode(World world) {
+        return encode(world, false);
+    }
+
+    /** What clients are told: buried ore is sent as stone. */
+    public static Encoded encodeForClient(World world) {
+        return encode(world, true);
+    }
+
+    private static Encoded encode(World world, boolean hideBuried) {
         List<String> palette = new ArrayList<>();
         for (Tile tile : Tile.values()) {
             palette.add(tile.id);
@@ -21,7 +31,8 @@ public final class TileCodec {
         for (int z = 0; z < world.depth; z++) {
             for (int y = 0; y < world.height; y++) {
                 for (int x = 0; x < world.width; x++) {
-                    data[i++] = (short) world.get(x, y, z).ordinal();
+                    Tile tile = hideBuried ? world.shown(x, y, z) : world.get(x, y, z);
+                    data[i++] = (short) tile.ordinal();
                 }
             }
         }

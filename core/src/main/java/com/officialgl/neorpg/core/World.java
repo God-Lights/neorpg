@@ -48,6 +48,18 @@ public final class World {
         tiles[index(x, y, z)] = tile;
     }
 
+    /** Whether at least one of the four neighbours on this layer is open. */
+    public boolean exposed(int x, int y, int z) {
+        return get(x + 1, y, z).walkable || get(x - 1, y, z).walkable
+                || get(x, y + 1, z).walkable || get(x, y - 1, z).walkable;
+    }
+
+    /** What a player may know about a tile: ore buried in rock looks like plain stone. */
+    public Tile shown(int x, int y, int z) {
+        Tile tile = get(x, y, z);
+        return tile.isOre() && !exposed(x, y, z) ? Tile.STONE : tile;
+    }
+
     private int index(int x, int y, int z) {
         return (z * height + y) * width + x;
     }

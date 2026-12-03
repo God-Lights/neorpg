@@ -33,6 +33,7 @@ public final class SelfTest {
         try {
             serverAndSave(home);
             corruptSave(home);
+            buriedOre(home);
             threadedServer(home);
         } finally {
             try (Stream<Path> paths = Files.walk(home)) {
@@ -267,6 +268,64 @@ public final class SelfTest {
         check(Arrays.equals(TileCodec.encode(view.world()).tiles(),
                 TileCodec.encode(reloaded.world()).tiles()), "whole world identical");
         again.close();
+    }
+
+    private static void buriedOre(Path home) throws IOException {
+        // A solid underground layer with two ores buried next to each other.
+        World rock = new World(16, 16, 2);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                rock.set(x, y, 1, Tile.STONE);
+            }
+        }
+        rock.set(5, 5, 1, Tile.DIRT);
+        rock.set(7, 5, 1, Tile.IRON_ORE);
+        rock.set(8, 5, 1, Tile.STONE);
+        Player miner = new Player(5.5f, 5.5f, 1);
+        try (WorldStore store = WorldStore.open(home, "buried")) {
+            store.save(new WorldStore.Data(1, rock, new java.util.LinkedHashMap<>(java.util.Map.of("local", miner))));
+        }
+        GameServer server = new GameServer(WorldStore.open(home, "buried"), 1);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.Hold("core:pickaxe"));
+        server.tick();
+        view.receive();
+        check(view.world().get(7, 5, 1) == Tile.STONE, "buried ore is sent as stone");
+        Player seen = view.interpolated(0);
+        for (int x : new int[] {7, 8}) {
+            check(!Rules.canBreak(view.world(), seen, List.of(seen), x, 5, 1, Tool.PICKAXE),
+                    "buried ore and buried stone look and act alike");
+        }
+        view.send(new ClientMessage.BreakTile(7, 5, 1));
+        server.tick();
+        view.receive();
+        check(view.world().get(7, 5, 1) == Tile.STONE, "buried ore cannot be mined");
+        view.send(new ClientMessage.BreakTile(6, 5, 1));
+        server.tick();
+        view.receive();
+        check(view.world().get(6, 5, 1) == Tile.DIRT && view.world().get(7, 5, 1) == Tile.IRON_ORE,
+                "mining the stone uncovers the ore");
+        view.send(new ClientMessage.BreakTile(7, 5, 1));
+        server.tick();
+        view.receive();
+        check(view.world().get(7, 5, 1) == Tile.DIRT, "uncovered ore can be mined");
+        server.close();
+
+        World hidden = new World(16, 16, 2);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                hidden.set(x, y, 1, Tile.STONE);
+            }
+        }
+        hidden.set(9, 9, 1, Tile.MANA_CRYSTAL);
+        try (WorldStore store = WorldStore.open(home, "keep")) {
+            store.save(new WorldStore.Data(1, hidden, new java.util.LinkedHashMap<>()));
+        }
+        new GameServer(WorldStore.open(home, "keep"), 1).close();
+        try (WorldStore store = WorldStore.open(home, "keep")) {
+            check(store.loadOrCreate(1).world().get(9, 9, 1) == Tile.MANA_CRYSTAL, "saves keep buried ore");
+        }
     }
 
     private static void corruptSave(Path home) throws IOException {
