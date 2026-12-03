@@ -1,0 +1,27 @@
+apply plugin: 'application'
+
+dependencies {
+    implementation project(':core')
+}
+
+application {
+    mainClass = 'com.officialgl.neorpg.server.ServerMain'
+}
+
+tasks.named('run') {
+    workingDir = rootProject.projectDir
+}
+
+// Tests are a plain Java program, so no test framework has to be downloaded.
+tasks.named('test') {
+    enabled = false
+}
+
+def selfTest = tasks.register('selfTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.officialgl.neorpg.server.SelfTest'
+}
+
+tasks.named('check') {
+    dependsOn selfTest
+}
