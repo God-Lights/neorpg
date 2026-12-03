@@ -12,25 +12,32 @@ public final class Actions {
     private Actions() {
     }
 
-    /** Breaking leaves floor behind and collects resources. Empty if not allowed. */
+    /**
+     * Breaking leaves floor behind and puts the drop in the inventory. Empty if not allowed,
+     * including when there is no room for the drop.
+     */
     public static List<Change> breakTile(World world, Player actor, Collection<Player> players,
             int x, int y, int z, Tool held) {
         if (!Rules.canBreak(world, actor, players, x, y, z, held)) {
             return List.of();
         }
-        Tile floor = Rules.floorAfterBreaking(world, x, y, z);
-        collect(actor, world.get(x, y, z));
-        return List.of(apply(world, x, y, z, floor));
-    }
-
-    public static List<Change> placeTile(World world, Player actor, Collection<Player> players,
-            int x, int y, int z, Tile tile) {
-        // Resources cannot be overwritten: they have to be mined.
-        if (!tile.placeable || world.get(x, y, z).resource
-                || !Rules.canSetTile(world, actor, players, x, y, z, tile)) {
+        Item.Stack drop = Item.dropOf(world.get(x, y, z));
+        if (drop != null && !actor.inventory.add(drop.item(), drop.count())) {
             return List.of();
         }
-        return List.of(apply(world, x, y, z, tile));
+        return List.of(apply(world, x, y, z, Rules.floorAfterBreaking(world, x, y, z)));
+    }
+
+    /** Places the block held in a hotbar slot, using it up. */
+    public static List<Change> placeTile(World world, Player actor, Collection<Player> players,
+            int x, int y, int z, int slot) {
+        Item.Stack held = actor.inventory.get(slot);
+        if (held == null || held.item().places == null
+                || !Rules.canPlace(world, actor, players, x, y, z, held.item().places)) {
+            return List.of();
+        }
+        actor.inventory.takeOne(slot);
+        return List.of(apply(world, x, y, z, held.item().places));
     }
 
     /** Digs one layer down or up at the player's tile, leaving a ladder on both layers. */
@@ -42,9 +49,11 @@ public final class Actions {
         int y = (int) Math.floor(player.y());
         int from = player.z();
         int to = from + dz;
-        if (Rules.suits(world.get(x, y, to), held)) {
-            collect(player, world.get(x, y, to));
+        Inventory gained = player.inventory.copy();
+        if (!salvage(gained, world.get(x, y, from), held) || !salvage(gained, world.get(x, y, to), held)) {
+            return List.of();
         }
+        player.inventory.copyFrom(gained);
         List<Change> changes = new ArrayList<>(2);
         changes.add(apply(world, x, y, from, Tile.LADDER));
         changes.add(apply(world, x, y, to, Tile.LADDER));
@@ -54,14 +63,22 @@ public final class Actions {
         return changes;
     }
 
+    /** Collects what a ladder is about to replace. @return false if it would not fit */
+    private static boolean salvage(Inventory into, Tile replaced, Tool held) {
+        // Bare ground gives nothing, or walking up and down would mint dirt.
+        if (replaced == Tile.GRASS || replaced == Tile.DIRT || replaced == Tile.LADDER) {
+            return true;
+        }
+        // Solid blocks were already checked against the tool; laid floors always come back.
+        if (replaced == Tile.MUSHROOM && !Rules.suits(replaced, held)) {
+            return true;
+        }
+        Item.Stack drop = Item.dropOf(replaced);
+        return drop == null || into.add(drop.item(), drop.count());
+    }
+
     private static Change apply(World world, int x, int y, int z, Tile tile) {
         world.set(x, y, z, tile);
         return new Change(x, y, z, tile);
-    }
-
-    private static void collect(Player player, Tile tile) {
-        if (tile.resource) {
-            player.resources.merge(tile, 1, Integer::sum);
-        }
     }
 }

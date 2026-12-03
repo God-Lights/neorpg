@@ -7,7 +7,9 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Disposable;
+import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Tile;
+import com.officialgl.neorpg.core.Tool;
 import java.io.IOException;
 import java.io.Reader;
 import java.util.ArrayList;
@@ -31,7 +33,7 @@ final class Art implements Disposable {
     }
 
     /** front is also used from behind. */
-    record Tool(String name, ToolView front, ToolView side) {
+    record ToolArt(String name, ToolView front, ToolView side) {
     }
 
     private final List<Texture> loaded = new ArrayList<>();
@@ -40,7 +42,8 @@ final class Art implements Disposable {
     /** Transparent things drawn on top of a floor, anchored at the bottom centre. */
     private final EnumMap<Tile, TextureRegion> objects = new EnumMap<>(Tile.class);
     final List<Skin> skins = new ArrayList<>();
-    final List<Tool> tools = new ArrayList<>();
+    final List<ToolArt> tools = new ArrayList<>();
+    private final TextureRegion wood;
     final TextureRegion white;
 
     Art() {
@@ -65,9 +68,10 @@ final class Art implements Disposable {
         }
         Properties grips = properties(pack.child("tools.properties"));
         for (String name : grips.getProperty("tools").split(",")) {
-            tools.add(new Tool(name, toolView(textures, grips, name, "front"),
+            tools.add(new ToolArt(name, toolView(textures, grips, name, "front"),
                     toolView(textures, grips, name, "side")));
         }
+        wood = load(textures.child("items/wood.png"));
         Pixmap dot = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
         dot.setColor(Color.WHITE);
         dot.fill();
@@ -124,6 +128,25 @@ final class Art implements Disposable {
     TextureRegion icon(Tile tile) {
         TextureRegion[] variants = ground.get(tile);
         return variants != null ? variants[0] : objects.get(tile);
+    }
+
+    ToolArt tool(Tool tool) {
+        return tools.stream().filter(t -> t.name().equals(tool.shortName())).findFirst().orElseThrow();
+    }
+
+    /** The picture of an item in a slot. */
+    TextureRegion icon(Item item) {
+        if (item.tool != null) {
+            return tool(item.tool).side().sprite();
+        }
+        if (item.places != null) {
+            return icon(item.places);
+        }
+        return switch (item) {
+            case WOOD -> wood;
+            case COAL -> icon(Tile.COAL_ORE);
+            default -> icon(Tile.byId(item.id));
+        };
     }
 
     @Override

@@ -12,27 +12,24 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.PixmapIO;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
-import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import com.officialgl.neorpg.core.ClientView;
+import com.officialgl.neorpg.core.Inventory;
+import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Rules;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.Tool;
 import com.officialgl.neorpg.core.net.ClientMessage;
 import com.officialgl.neorpg.server.GameServer;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import org.lwjgl.glfw.GLFW;
 
 final class NeoRpgGame extends ApplicationAdapter {
     private static final String PLAYER_ID = "local";
-    /** Tools first, then every block that can be placed. */
-    private final List<Held> hotbar = new ArrayList<>();
-    private static final int SLOT = 52;
     private static final float SWING_SECONDS = 0.22f;
 
     private final GameServer server;
@@ -45,6 +42,12 @@ final class NeoRpgGame extends ApplicationAdapter {
     private OrthographicCamera camera;
     private ScreenViewport worldView;
     private int skin;
+    private Hud hud;
+    private Hud.Panel panel = Hud.Panel.NONE;
+    private boolean chestSeen;
+    private float chestWait;
+    /** Whether a panel was open when this frame began; the click that opens one must not use it. */
+    private boolean panelWasOpen;
     private int slot;
     private int faceX;
     private int faceY = -1;
@@ -76,10 +79,9 @@ final class NeoRpgGame extends ApplicationAdapter {
         font = new BitmapFont();
         art = new Art();
         renderer = new WorldRenderer(art);
-        art.tools.forEach(tool -> hotbar.add(new Held(tool, null)));
-        Arrays.stream(Tile.values()).filter(t -> t.placeable).forEach(t -> hotbar.add(new Held(null, t)));
+        hud = new Hud(batch, font, art);
         if (smoke) {
-            slot = Math.floorMod(parse(System.getenv("NEORPG_SLOT")), hotbar.size());
+            slot = Math.floorMod(parse(System.getenv("NEORPG_SLOT")), Inventory.HOTBAR);
             faceY = System.getenv("NEORPG_BACK") == null ? -1 : 1;
         }
         camera = new OrthographicCamera();
@@ -87,12 +89,12 @@ final class NeoRpgGame extends ApplicationAdapter {
         Gdx.input.setInputProcessor(new InputAdapter() {
             @Override
             public boolean scrolled(float amountX, float amountY) {
-                slot = Math.floorMod(slot + (int) Math.signum(amountY), hotbar.size());
+                slot = Math.floorMod(slot + (int) Math.signum(amountY), Inventory.HOTBAR);
                 return true;
             }
         });
         hudView = new ScreenViewport();
-        script = smoke ? new SmokeScript(view, player -> changeLayer(player, 1)) : null;
+        script = smoke ? new SmokeScript(this) : null;
     }
 
     @Override
@@ -109,10 +111,35 @@ final class NeoRpgGame extends ApplicationAdapter {
         if (server.failure() != null) {
             throw new IllegalStateException("the game server stopped", server.failure());
         }
-        if (Gdx.input.isKeyJustPressed(Keys.ESCAPE)) {
-            Gdx.app.exit();
-        }
         view.receive();
+        panelWasOpen = panel != Hud.Panel.NONE;
+        if (Gdx.input.isKeyJustPressed(Keys.ESCAPE)) {
+            if (panel == Hud.Panel.NONE) {
+                Gdx.app.exit();
+            } else {
+                closePanel();
+            }
+        } else if (Gdx.input.isKeyJustPressed(Keys.E)) {
+            if (panel == Hud.Panel.NONE) {
+                panel = Hud.Panel.INVENTORY;
+            } else {
+                closePanel();
+            }
+        }
+        // The server closes a chest when we walk away or it disappears.
+        if (panel == Hud.Panel.CHEST) {
+            if (view.chest() != null) {
+                chestSeen = true;
+            } else if (chestSeen) {
+                panel = Hud.Panel.NONE;
+                hud.forgetSelection();
+            } else if ((chestWait += Gdx.graphics.getDeltaTime()) > 0.5f) {
+                // The server said no, which it does silently: do not leave an empty panel behind.
+                closePanel();
+                layerHint = "too far from the chest";
+                layerHintTime = 2f;
+            }
+        }
         ScreenUtils.clear(0.05f, 0.05f, 0.08f, 1f);
         float delta = Gdx.graphics.getDeltaTime();
         if (!view.ready()) {
@@ -130,26 +157,25 @@ final class NeoRpgGame extends ApplicationAdapter {
             sentDirY = dirY;
             view.send(new ClientMessage.InputDir(dirX, dirY));
         }
-        for (int i = 0; i < Math.min(10, hotbar.size()); i++) {
+        if (Gdx.input.isKeyJustPressed(Keys.C)) {
+            skin = (skin + 1) % art.skins.size();
+        }
+        for (int i = 0; i < Inventory.HOTBAR; i++) {
             // Keys 1-9, then 0 for the tenth slot.
             if (Gdx.input.isKeyJustPressed(i == 9 ? Keys.NUM_0 : Keys.NUM_1 + i)) {
                 slot = i;
             }
         }
-        if (Gdx.input.isKeyJustPressed(Keys.C)) {
-            skin = (skin + 1) % art.skins.size();
-        }
         // Tell the server what is in hand before any request that depends on it.
         if (slot != sentSlot) {
-            sentSlot = slot;
-            lastEdit = -1;
-            view.send(new ClientMessage.Hold(hotbar.get(slot).id()));
+            select(slot);
         }
         layerHintTime = Math.max(0, layerHintTime - delta);
-        if (Gdx.input.isKeyJustPressed(Keys.SHIFT_LEFT) || Gdx.input.isKeyJustPressed(Keys.SHIFT_RIGHT)) {
+        boolean free = panel == Hud.Panel.NONE;
+        if (free && (Gdx.input.isKeyJustPressed(Keys.SHIFT_LEFT) || Gdx.input.isKeyJustPressed(Keys.SHIFT_RIGHT))) {
             changeLayer(player, 1);
         }
-        if (Gdx.input.isKeyJustPressed(Keys.SPACE)) {
+        if (free && Gdx.input.isKeyJustPressed(Keys.SPACE)) {
             changeLayer(player, -1);
         }
         // Face the way we last moved; sideways wins on diagonals.
@@ -164,7 +190,7 @@ final class NeoRpgGame extends ApplicationAdapter {
         if (swing >= 1) {
             swing = 0;
         }
-        if (swing == 0 && (Gdx.input.isButtonPressed(Buttons.LEFT) || Gdx.input.isButtonPressed(Buttons.RIGHT))) {
+        if (free && swing == 0 && (Gdx.input.isButtonPressed(Buttons.LEFT) || Gdx.input.isButtonPressed(Buttons.RIGHT))) {
             swing = 0.001f;
         }
 
@@ -190,7 +216,7 @@ final class NeoRpgGame extends ApplicationAdapter {
         batch.setProjectionMatrix(camera.combined);
         batch.begin();
         WorldRenderer.Pose pose = new WorldRenderer.Pose(art.skins.get(skin), faceX, faceY, walkTime, swing,
-                hotbar.get(slot));
+                heldItem());
         renderer.draw(batch, view.world(), player, pose,
                 worldView.getWorldWidth() / 2, worldView.getWorldHeight() / 2);
         editAtMouse(player);
@@ -199,7 +225,7 @@ final class NeoRpgGame extends ApplicationAdapter {
     }
 
     private void changeLayer(Player player, int dz) {
-        Tool tool = hotbar.get(slot).miningTool();
+        Tool tool = miningTool();
         Tile target = Rules.layerTarget(view.world(), player, dz);
         if (target != null && !Rules.canChangeLayer(view.world(), player, dz, tool)) {
             layerHint = (dz > 0 ? "Below: " : "Above: ") + need(target);
@@ -214,24 +240,47 @@ final class NeoRpgGame extends ApplicationAdapter {
         return tool == null ? "the sword cannot mine" : tile.shortName() + " needs the " + tool.shortName();
     }
 
-    /** Highlights the tile under the mouse and sends break or place requests. */
+    /** Highlights the tile under the mouse and sends break, place or open requests. */
     private void editAtMouse(Player player) {
+        if (panel != Hud.Panel.NONE) {
+            hint = "";
+            lastEdit = -1;
+            return;
+        }
         worldView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));
         int tx = (int) Math.floor(mouse.x);
         int ty = (int) Math.floor(mouse.y);
         int z = player.z();
-        boolean breaking = Gdx.input.isButtonPressed(Buttons.LEFT);
-        Tile block = hotbar.get(slot).block();
-        boolean placing = block != null && Gdx.input.isButtonPressed(Buttons.RIGHT);
-        Tool tool = hotbar.get(slot).miningTool();
-        boolean canBreak = Rules.canBreak(view.world(), player, List.of(player), tx, ty, z, tool);
+        Item held = heldItem();
+        Tool tool = miningTool();
         Tile target = view.world().get(tx, ty, z);
-        boolean inReach = Rules.canSetTile(view.world(), player, List.of(player), tx, ty, z,
-                Rules.floorAfterBreaking(view.world(), tx, ty, z));
-        hint = inReach && !canBreak && Gdx.input.isButtonPressed(Buttons.LEFT) ? need(target) : "";
+        boolean canBreak = Rules.canBreak(view.world(), player, List.of(player), tx, ty, z, tool);
+        boolean inReach = Rules.inReach(view.world(), player, tx, ty, z) && !view.world().isBorder(tx, ty);
         batch.setColor(canBreak ? new Color(1, 1, 1, 0.25f) : new Color(1, 0.2f, 0.2f, 0.2f));
         batch.draw(art.white, tx, ty, 1, 1);
 
+        boolean breaking = Gdx.input.isButtonPressed(Buttons.LEFT);
+        // Only explain when the player actually tries, so the hint is not always on screen.
+        hint = "";
+        if (breaking && inReach && !canBreak && target != Tile.DIRT) {
+            if (!Rules.suits(target, tool)) {
+                hint = need(target);
+            } else if (!target.walkable && !view.world().exposed(tx, ty, z)) {
+                hint = "dig to it from an open side";
+            }
+        }
+
+        // Right click on furniture uses it.
+        if (inReach && target.isStation() && Gdx.input.isButtonJustPressed(Buttons.RIGHT)) {
+            if (target == Tile.CHEST) {
+                openChest(tx, ty, z);
+            } else {
+                panel = Hud.Panel.INVENTORY;
+            }
+            return;
+        }
+        boolean placing = held != null && held.places != null && !target.isStation()
+                && Gdx.input.isButtonPressed(Buttons.RIGHT);
         if (!breaking && !placing) {
             lastEdit = -1;
             return;
@@ -242,9 +291,39 @@ final class NeoRpgGame extends ApplicationAdapter {
             return;
         }
         lastEdit = key;
-        view.send(placing
-                ? new ClientMessage.PlaceTile(tx, ty, z, block.id)
-                : new ClientMessage.BreakTile(tx, ty, z));
+        view.send(placing ? new ClientMessage.PlaceTile(tx, ty, z) : new ClientMessage.BreakTile(tx, ty, z));
+    }
+
+    private Item heldItem() {
+        Item.Stack stack = view.inventory().get(slot);
+        return stack == null ? null : stack.item();
+    }
+
+    private Tool miningTool() {
+        Item held = heldItem();
+        return held == null ? null : held.tool;
+    }
+
+    private void select(int newSlot) {
+        slot = newSlot;
+        sentSlot = newSlot;
+        lastEdit = -1;
+        view.send(new ClientMessage.SelectSlot(newSlot));
+    }
+
+    private void openChest(int x, int y, int z) {
+        panel = Hud.Panel.CHEST;
+        chestSeen = false;
+        chestWait = 0;
+        view.send(new ClientMessage.OpenChest(x, y, z));
+    }
+
+    private void closePanel() {
+        if (panel == Hud.Panel.CHEST) {
+            view.send(new ClientMessage.CloseChest());
+        }
+        panel = Hud.Panel.NONE;
+        hud.forgetSelection();
     }
 
     private void drawHud(Player player) {
@@ -252,72 +331,36 @@ final class NeoRpgGame extends ApplicationAdapter {
         batch.setProjectionMatrix(hudView.getCamera().combined);
         batch.begin();
         float width = hudView.getWorldWidth();
-        float top = hudView.getWorldHeight() - 12;
-        panel(4, top - 48, 640, 56);
+        float height = hudView.getWorldHeight();
+        float top = height - 12;
+        hud.box(4, top - 48, 760, 56);
         String depth = player.z() == 0 ? "surface" : "underground " + player.z();
+        Item held = heldItem();
         font.draw(batch, "NEORPG   depth: " + depth + "   skin: " + art.skins.get(skin).name()
-                + "   holding: " + hotbar.get(slot).name()
+                + "   holding: " + (held == null ? "nothing" : Hud.name(held))
                 + "   FPS " + Gdx.graphics.getFramesPerSecond(), 12, top);
-        font.draw(batch, "[WASD] move  [Shift] dig down  [Space] climb up  [LMB] mine  [RMB] place  "
-                + "[wheel/1-0] item  [C] skin  [Esc] quit", 12, top - 22);
-        String advice = layerHintTime > 0 ? layerHint : hint;
-        if (!advice.isEmpty()) {
-            panel(width / 2 - 140, 70, 280, 28);
-            font.draw(batch, advice, width / 2 - 140, 89, 280, com.badlogic.gdx.utils.Align.center, false);
-        }
+        font.draw(batch, "[WASD] move  [Shift] dig down  [Space] climb up  [LMB] mine  [RMB] place/use  "
+                + "[E] inventory  [C] skin  [Esc] quit", 12, top - 22);
         if (!view.notice().isEmpty()) {
             font.draw(batch, view.notice(), 12, top - 62);
         }
-
-        // Collected resources, top right.
-        float y = top - 24;
-        for (Tile tile : Tile.values()) {
-            if (tile.resource && count(tile) > 0) {
-                panel(width - 92, y - 4, 88, 32);
-                icon(art.icon(tile), width - 88, y - 2, 28);
-                font.draw(batch, "x " + count(tile), width - 52, y + 18);
-                y -= 36;
-            }
+        hud.hotbar(view.inventory(), slot, width);
+        String advice = layerHintTime > 0 ? layerHint : hint;
+        if (!advice.isEmpty()) {
+            hud.box(width / 2 - 150, 70, 300, 28);
+            font.draw(batch, advice, width / 2 - 150, 89, 300, Align.center, false);
         }
-
-        // Hotbar, bottom centre; shrinks to fit narrow windows.
-        float size = Math.min(SLOT, (width - 16) / hotbar.size());
-        float x = (width - size * hotbar.size()) / 2;
-        for (int i = 0; i < hotbar.size(); i++, x += size) {
-            batch.setColor(i == slot ? new Color(0.95f, 0.78f, 0.3f, 1f) : new Color(0.3f, 0.32f, 0.38f, 0.9f));
-            batch.draw(art.white, x + 1, 8, size - 2, size - 2);
-            batch.setColor(0.1f, 0.11f, 0.14f, 0.95f);
-            batch.draw(art.white, x + 4, 11, size - 8, size - 8);
-            batch.setColor(Color.WHITE);
-            Held entry = hotbar.get(i);
-            icon(entry.tool() != null ? entry.tool().side().sprite() : art.icon(entry.block()),
-                    x + 8, 15, size - 16);
-            if (i < 10) {
-                font.draw(batch, String.valueOf((i + 1) % 10), x + 6, 8 + size - 6);
-            }
+        if (panel != Hud.Panel.NONE) {
+            hudView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));
+            hud.panel(panel, view, player, new Hud.Mouse(mouse.x, mouse.y,
+                    panelWasOpen && Gdx.input.isButtonJustPressed(Buttons.LEFT),
+                    panelWasOpen && Gdx.input.isButtonJustPressed(Buttons.RIGHT)), width, height);
         }
         batch.end();
     }
 
-    private void panel(float x, float y, float width, float height) {
-        batch.setColor(0f, 0f, 0f, 0.55f);
-        batch.draw(art.white, x, y, width, height);
-        batch.setColor(Color.WHITE);
-    }
-
-    private void icon(TextureRegion region, float x, float y, float box) {
-        float k = box / Math.max(region.getRegionWidth(), region.getRegionHeight());
-        float w = region.getRegionWidth() * k;
-        float h = region.getRegionHeight() * k;
-        batch.draw(region, x + (box - w) / 2, y + (box - h) / 2, w, h);
-    }
-
     private static int parse(String number) {
         return number == null ? 0 : Integer.parseInt(number);
-    }
-
-    private int count(Tile resource) {
-        return view.resources.getOrDefault(resource, 0);
     }
 
     private static int axis(int negative, int negativeAlt, int positive, int positiveAlt) {
@@ -340,23 +383,28 @@ final class NeoRpgGame extends ApplicationAdapter {
         art.dispose();
     }
 
-    /** Scripted check run by --smoke: place a wall, walk, dig down, then quit. */
+    /** Scripted check run by --smoke: place blocks, walk, then dig down or open a panel. */
     private static final class SmokeScript {
-        private final ClientView view;
+        private final NeoRpgGame game;
         private float elapsed;
         private int step;
         private int wallX;
         private int wallY;
+        private final int wanted;
+        private final String panel = System.getenv("NEORPG_PANEL");
 
-        private final java.util.function.Consumer<Player> digDown;
-
-        SmokeScript(ClientView view, java.util.function.Consumer<Player> digDown) {
-            this.view = view;
-            this.digDown = digDown;
+        SmokeScript(NeoRpgGame game) {
+            this.game = game;
+            this.wanted = game.slot;
         }
 
         int directionX() {
             return elapsed > 0.5f && elapsed < 1.5f ? 1 : 0;
+        }
+
+        private void place(int slot, int x, int y) {
+            game.select(slot);
+            game.view.send(new ClientMessage.PlaceTile(x, y, 0));
         }
 
         void update(float delta, Player player) {
@@ -366,21 +414,37 @@ final class NeoRpgGame extends ApplicationAdapter {
                 System.out.println("[smoke] GLFW platform: " + (platform == GLFW.GLFW_PLATFORM_WAYLAND
                         ? "Wayland" : platform == GLFW.GLFW_PLATFORM_X11 ? "X11/XWayland" : "other"));
                 System.out.println("[smoke] GL renderer: " + Gdx.gl.glGetString(GL20.GL_RENDERER));
-                wallX = view.world().width / 2 - 2;
-                wallY = view.world().height / 2 - 2;
+                wallX = game.view.world().width / 2 - 2;
+                wallY = game.view.world().height / 2 - 2;
                 print("start", player);
                 String first = System.getenv("NEORPG_SHOT");
                 saveScreenshot(first == null ? null : first.replace(".png", "-start.png"));
-                view.send(new ClientMessage.PlaceTile(wallX, wallY, 0, Tile.WALL.id));
+                // The launcher put these in hotbar slots 5, 6 and 7.
+                place(4, wallX, wallY);
+                place(5, wallX + 4, wallY + 4);
+                place(6, wallX + 4, wallY + 1);
+                game.select(wanted);
                 step = 1;
             } else if (step == 1 && elapsed > 2f) {
                 print("after walking", player);
                 String shot = System.getenv("NEORPG_SHOT");
                 saveScreenshot(shot == null ? null : shot.replace(".png", "-surface.png"));
-                digDown.accept(player); // the same path as pressing Shift
+                if (panel == null) {
+                    game.changeLayer(player, 1); // the same path as pressing Shift
+                } else if (panel.equals("chest")) {
+                    game.openChest(wallX + 4, wallY + 1, 0);
+                    game.view.send(new ClientMessage.QuickMove(ClientMessage.INVENTORY, 7));
+                } else {
+                    game.panel = Hud.Panel.INVENTORY;
+                    game.view.send(new ClientMessage.Craft("core:planks"));
+                    Gdx.input.setCursorPosition(Gdx.graphics.getWidth() / 2 - 150, 140);
+                }
                 step = 2;
             } else if (step == 2 && elapsed > 3f) {
                 print("end", player);
+                System.out.println("[smoke] inventory: " + game.view.inventory().ids().stream()
+                        .filter(id -> !id.isEmpty()).count() + " stacks, planks "
+                        + game.view.inventory().count(Item.PLANKS) + ", chest open: " + (game.view.chest() != null));
                 saveScreenshot(System.getenv("NEORPG_SHOT"));
                 step = 3;
                 Gdx.app.exit();
@@ -389,7 +453,7 @@ final class NeoRpgGame extends ApplicationAdapter {
 
         private void print(String label, Player player) {
             System.out.printf("[smoke] %s: player %.2f, %.2f, depth %d; tile %d,%d = %s%n", label,
-                    player.x(), player.y(), player.z(), wallX, wallY, view.world().get(wallX, wallY, 0).id);
+                    player.x(), player.y(), player.z(), wallX, wallY, game.view.world().get(wallX, wallY, 0).id);
         }
 
         private static void saveScreenshot(String path) {

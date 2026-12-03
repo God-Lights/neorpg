@@ -2,6 +2,7 @@ package com.officialgl.neorpg.client;
 
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
+import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.server.GameServer;
 import com.officialgl.neorpg.server.WorldStore;
 import java.io.IOException;
@@ -35,6 +36,16 @@ public final class DesktopLauncher {
                 String seed = System.getenv("NEORPG_SEED");
                 server = new GameServer(store, !smoke ? ThreadLocalRandom.current().nextLong()
                         : seed == null ? 1 : Long.parseLong(seed));
+                if (smoke) {
+                    server.give("local", Item.WALL, 3);
+                    server.give("local", Item.WORKBENCH, 1);
+                    server.give("local", Item.CHEST, 1);
+                    server.give("local", Item.WOOD, 5);
+                    server.give("local", Item.COAL, 12);
+                    server.give("local", Item.PLANKS, 20);
+                    server.give("local", Item.IRON_ORE, 4);
+                    server.give("local", Item.STONE, 30);
+                }
             } catch (IOException e) {
                 store.close();
                 throw e;

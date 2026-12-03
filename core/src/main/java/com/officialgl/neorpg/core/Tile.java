@@ -2,36 +2,35 @@ package com.officialgl.neorpg.core;
 
 /** The id is what gets saved and sent over the network; never rely on ordinal(). */
 public enum Tile {
-    GRASS("core:grass", true, true, false),
-    DIRT("core:dirt", true, true, false),
-    COBBLE("core:cobble", true, true, false),
-    PLANKS("core:planks", true, true, false),
-    WALL("core:wall", false, true, false),
-    STONE_BRICK("core:stone_brick", false, true, false),
-    METAL("core:metal", false, true, false),
-    RUNE("core:rune", true, true, false),
-    GEAR_BLOCK("core:gear_block", false, true, false),
-    WATER("core:water", false, true, false),
-    STONE("core:stone", false, true, false),
-    COAL_ORE("core:coal_ore", false, false, true),
-    COPPER_ORE("core:copper_ore", false, false, true),
-    IRON_ORE("core:iron_ore", false, false, true),
-    MANA_CRYSTAL("core:mana_crystal", false, false, true),
-    TREE("core:tree", false, false, true),
-    MUSHROOM("core:mushroom", true, false, true),
-    LADDER("core:ladder", true, false, false);
+    GRASS("core:grass", true, false),
+    DIRT("core:dirt", true, true),
+    COBBLE("core:cobble", true, true),
+    PLANKS("core:planks", true, true),
+    WALL("core:wall", false, true),
+    STONE_BRICK("core:stone_brick", false, true),
+    METAL("core:metal", false, true),
+    RUNE("core:rune", true, true),
+    GEAR_BLOCK("core:gear_block", false, true),
+    WATER("core:water", false, false),
+    STONE("core:stone", false, true),
+    COAL_ORE("core:coal_ore", false, false),
+    COPPER_ORE("core:copper_ore", false, false),
+    IRON_ORE("core:iron_ore", false, false),
+    MANA_CRYSTAL("core:mana_crystal", false, false),
+    TREE("core:tree", false, false),
+    MUSHROOM("core:mushroom", true, false),
+    WORKBENCH("core:workbench", false, true),
+    CHEST("core:chest", false, true),
+    LADDER("core:ladder", true, false);
 
     public final String id;
     public final boolean walkable;
     public final boolean placeable;
-    /** Mining it adds one to the player's inventory. */
-    public final boolean resource;
 
-    Tile(String id, boolean walkable, boolean placeable, boolean resource) {
+    Tile(String id, boolean walkable, boolean placeable) {
         this.id = id;
         this.walkable = walkable;
         this.placeable = placeable;
-        this.resource = resource;
     }
 
     /** Name without the pack prefix; also the texture file name. */
@@ -43,11 +42,16 @@ public enum Tile {
     public Tool minedWith() {
         return switch (this) {
             case GRASS, DIRT, WATER -> Tool.SHOVEL;
-            case TREE, PLANKS, LADDER -> Tool.AXE;
+            case TREE, PLANKS, LADDER, WORKBENCH, CHEST -> Tool.AXE;
             case MUSHROOM -> null;
             case COBBLE, WALL, STONE_BRICK, METAL, RUNE, GEAR_BLOCK, STONE,
                     COAL_ORE, COPPER_ORE, IRON_ORE, MANA_CRYSTAL -> Tool.PICKAXE;
         };
+    }
+
+    /** Furniture that cannot be dug through from another layer. */
+    public boolean isStation() {
+        return this == WORKBENCH || this == CHEST;
     }
 
     public boolean isOre() {

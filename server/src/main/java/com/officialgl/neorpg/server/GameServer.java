@@ -1,7 +1,12 @@
 package com.officialgl.neorpg.server;
 
 import com.officialgl.neorpg.core.Actions;
+import com.officialgl.neorpg.core.Inventory;
+import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
+import com.officialgl.neorpg.core.Pos;
+import com.officialgl.neorpg.core.Recipe;
+import com.officialgl.neorpg.core.Rules;
 import com.officialgl.neorpg.core.Simulation;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.TileCodec;
@@ -14,7 +19,6 @@ import com.officialgl.neorpg.core.net.ServerMessage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -34,7 +38,13 @@ public final class GameServer implements AutoCloseable {
         Simulation sim;
         int dirX;
         int dirY;
-        Tool held;
+        int selected;
+        Pos chest;
+
+        Tool tool() {
+            Item.Stack held = sim.player.inventory.get(selected);
+            return held == null ? null : held.item().tool;
+        }
 
         Session(Connection<ClientMessage, ServerMessage> connection) {
             this.connection = connection;
@@ -110,6 +120,12 @@ public final class GameServer implements AutoCloseable {
                 dirty |= x != session.sim.player.x() || y != session.sim.player.y();
             }
         }
+        // Walking away from a chest closes it.
+        for (Session session : sessions) {
+            if (session.sim != null && session.chest != null && openChest(session) == null) {
+                closeChest(session);
+            }
+        }
         for (Session session : sessions) {
             if (session.sim != null) {
                 Player p = session.sim.player;
@@ -151,21 +167,52 @@ public final class GameServer implements AutoCloseable {
                 session.dirX = Integer.signum(input.dirX());
                 session.dirY = Integer.signum(input.dirY());
             }
-            case ClientMessage.Hold hold -> session.held = Tool.byId(hold.itemId());
-            case ClientMessage.BreakTile b -> publish(session,
-                    Actions.breakTile(world, player, players(), b.x(), b.y(), b.z(), session.held));
-            case ClientMessage.PlaceTile p -> {
-                Tile tile;
-                try {
-                    tile = Tile.byId(p.tileId());
-                } catch (IllegalArgumentException e) {
-                    return;
-                }
-                if (world.contains(p.x(), p.y(), p.z())) {
-                    publish(session, Actions.placeTile(world, player, players(), p.x(), p.y(), p.z(), tile));
+            case ClientMessage.SelectSlot s -> {
+                if (s.slot() >= 0 && s.slot() < Inventory.HOTBAR) {
+                    session.selected = s.slot();
                 }
             }
-            case ClientMessage.ChangeLayer c -> publish(session, Actions.changeLayer(world, player, c.dz(), session.held));
+            case ClientMessage.BreakTile b -> {
+                Pos pos = new Pos(b.x(), b.y(), b.z());
+                Inventory contents = data.chests().get(pos);
+                // A chest has to be emptied before it can be broken.
+                if (contents == null || contents.isEmpty()) {
+                    publish(session, Actions.breakTile(world, player, players(), b.x(), b.y(), b.z(),
+                            session.tool()));
+                }
+            }
+            case ClientMessage.PlaceTile p -> {
+                if (world.contains(p.x(), p.y(), p.z())) {
+                    publish(session, Actions.placeTile(world, player, players(), p.x(), p.y(), p.z(),
+                            session.selected));
+                }
+            }
+            case ClientMessage.ChangeLayer c ->
+                    publish(session, Actions.changeLayer(world, player, c.dz(), session.tool()));
+            case ClientMessage.MoveStack m -> {
+                Inventory from = container(session, m.from());
+                Inventory to = container(session, m.to());
+                if (from != null && to != null) {
+                    Inventory.move(from, m.fromSlot(), to, m.toSlot());
+                    contentsChanged(session);
+                }
+            }
+            case ClientMessage.QuickMove q -> quickMove(session, q.from(), q.slot());
+            case ClientMessage.Craft c -> {
+                Recipe recipe = Recipe.byId(c.recipeId());
+                if (recipe != null && recipe.craft(world, player)) {
+                    contentsChanged(session);
+                }
+            }
+            case ClientMessage.OpenChest o -> {
+                if (Rules.inReach(world, player, o.x(), o.y(), o.z())
+                        && world.get(o.x(), o.y(), o.z()) == Tile.CHEST) {
+                    session.chest = new Pos(o.x(), o.y(), o.z());
+                    data.chests().computeIfAbsent(session.chest, pos -> new Inventory(Inventory.CHEST_SLOTS));
+                    sendChest(session);
+                }
+            }
+            case ClientMessage.CloseChest close -> closeChest(session);
             case ClientMessage.Leave leave -> {
                 session.sim = null;
                 sessions.remove(session);
@@ -187,14 +234,11 @@ public final class GameServer implements AutoCloseable {
         Player player = data.players().get(id);
         World world = data.world();
         if (player == null || !standable(world, player)) {
-            Player fresh = new Player(world.width / 2 + 0.5f, world.height / 2 + 0.5f, 0);
-            if (player != null) {
-                fresh.resources.putAll(player.resources);
-            }
-            if (!standable(world, fresh)) {
-                // Someone built over the spawn point.
-                world.set(world.width / 2, world.height / 2, 0, Tile.GRASS);
-                announce(world.width / 2, world.height / 2, 0);
+            Player fresh = spawn(world);
+            if (player == null) {
+                fresh.inventory.addStarterKit();
+            } else {
+                fresh.inventory.copyFrom(player.inventory);
             }
             player = fresh;
             data.players().put(id, player);
@@ -209,6 +253,98 @@ public final class GameServer implements AutoCloseable {
     private static boolean standable(World world, Player player) {
         return world.contains((int) Math.floor(player.x()), (int) Math.floor(player.y()), player.z())
                 && !new Simulation(world, player).blocked(player.x(), player.y());
+    }
+
+    /** The free surface spot nearest the middle, so nothing players built gets overwritten. */
+    private static Player spawn(World world) {
+        int cx = world.width / 2;
+        int cy = world.height / 2;
+        for (int r = 0; r < Math.max(world.width, world.height); r++) {
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    Player player = new Player(cx + dx + 0.5f, cy + dy + 0.5f, 0);
+                    if (standable(world, player)) {
+                        return player;
+                    }
+                }
+            }
+        }
+        throw new IllegalStateException("there is nowhere to stand in this world");
+    }
+
+    /** Gives items to a player before the server starts; used by tests and the smoke run. */
+    public void give(String id, Item item, int count) {
+        if (thread != null) {
+            throw new IllegalStateException("only before the server starts");
+        }
+        Player player = data.players().computeIfAbsent(id, key -> {
+            Player fresh = spawn(data.world());
+            fresh.inventory.addStarterKit();
+            return fresh;
+        });
+        player.inventory.add(item, count);
+    }
+
+    private Inventory container(Session session, int number) {
+        if (number == ClientMessage.INVENTORY) {
+            return session.sim.player.inventory;
+        }
+        return number == ClientMessage.CHEST ? openChest(session) : null;
+    }
+
+    /** The chest this session has open, if it is still there and within reach. */
+    private Inventory openChest(Session session) {
+        Pos pos = session.chest;
+        if (pos == null || data.world().get(pos.x(), pos.y(), pos.z()) != Tile.CHEST
+                || !Rules.inReach(data.world(), session.sim.player, pos.x(), pos.y(), pos.z())) {
+            return null;
+        }
+        return data.chests().get(pos);
+    }
+
+    private void quickMove(Session session, int from, int slot) {
+        Inventory source = container(session, from);
+        if (source == null) {
+            return;
+        }
+        Inventory chest = openChest(session);
+        if (chest != null) {
+            Inventory.transfer(source, slot, from == ClientMessage.CHEST ? session.sim.player.inventory : chest);
+        } else if (source.get(slot) != null) {
+            // No chest open: swap between the hotbar and the backpack.
+            int start = slot < Inventory.HOTBAR ? Inventory.HOTBAR : 0;
+            int end = slot < Inventory.HOTBAR ? source.size() : Inventory.HOTBAR;
+            for (int i = start; i < end; i++) {
+                if (source.get(i) == null) {
+                    Inventory.move(source, slot, source, i);
+                    break;
+                }
+            }
+        }
+        contentsChanged(session);
+    }
+
+    private void contentsChanged(Session actor) {
+        dirty = true;
+        sendInventory(actor);
+        if (actor.chest != null) {
+            for (Session session : sessions) {
+                if (session.sim != null && actor.chest.equals(session.chest)) {
+                    sendChest(session);
+                }
+            }
+        }
+    }
+
+    private void sendChest(Session session) {
+        Inventory chest = data.chests().get(session.chest);
+        Pos pos = session.chest;
+        session.connection.send(new ServerMessage.ChestState(pos.x(), pos.y(), pos.z(), chest.ids(), chest.counts()));
+    }
+
+    private void closeChest(Session session) {
+        session.chest = null;
+        session.connection.send(new ServerMessage.ChestClosed());
     }
 
     private List<Player> players() {
@@ -227,6 +363,9 @@ public final class GameServer implements AutoCloseable {
         }
         dirty = true;
         for (Actions.Change c : changes) {
+            if (c.tile() != Tile.CHEST) {
+                data.chests().remove(new Pos(c.x(), c.y(), c.z()));
+            }
             announce(c.x(), c.y(), c.z());
         }
         sendInventory(actor);
@@ -248,9 +387,8 @@ public final class GameServer implements AutoCloseable {
     }
 
     private void sendInventory(Session session) {
-        Map<String, Integer> resources = new HashMap<>();
-        session.sim.player.resources.forEach((tile, count) -> resources.put(tile.id, count));
-        session.connection.send(new ServerMessage.Inventory(Map.copyOf(resources)));
+        Inventory inventory = session.sim.player.inventory;
+        session.connection.send(new ServerMessage.InventoryState(inventory.ids(), inventory.counts()));
     }
 
     private void broadcast(ServerMessage message) {

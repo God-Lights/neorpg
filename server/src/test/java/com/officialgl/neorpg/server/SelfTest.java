@@ -2,6 +2,10 @@ package com.officialgl.neorpg.server;
 
 import com.officialgl.neorpg.core.Actions;
 import com.officialgl.neorpg.core.ClientView;
+import com.officialgl.neorpg.core.Inventory;
+import com.officialgl.neorpg.core.Item;
+import com.officialgl.neorpg.core.Pos;
+import com.officialgl.neorpg.core.Recipe;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Simulation;
 import com.officialgl.neorpg.core.Tile;
@@ -24,6 +28,7 @@ public final class SelfTest {
     public static void main(String[] args) throws Exception {
         movement();
         rules();
+        crafting();
         layers();
         toolRoles();
         generation();
@@ -33,6 +38,7 @@ public final class SelfTest {
         try {
             serverAndSave(home);
             corruptSave(home);
+            oldSave(home);
             buriedOre(home);
             threadedServer(home);
         } finally {
@@ -74,18 +80,62 @@ public final class SelfTest {
     private static void rules() {
         World w = new World(32, 32, 2);
         Player p = new Player(5.5f, 5.5f, 0);
+        p.inventory.add(Item.WALL, 2);
+        p.inventory.add(Item.WOOD, 1);
         List<Player> all = List.of(p);
-        check(Actions.placeTile(w, p, all, 20, 5, 0, Tile.WALL).isEmpty(), "out of reach");
-        check(Actions.placeTile(w, p, all, 0, 5, 0, Tile.WALL).isEmpty(), "border");
-        check(Actions.placeTile(w, p, all, -1, 5, 0, Tile.WALL).isEmpty(), "outside");
-        check(Actions.placeTile(w, p, all, 5, 5, 0, Tile.WALL).isEmpty(), "cannot wall yourself in");
-        check(Actions.placeTile(w, p, all, 7, 5, 1, Tile.WALL).isEmpty(), "other layer");
-        check(Actions.placeTile(w, p, all, 7, 5, 0, Tile.MANA_CRYSTAL).isEmpty(), "ore not placeable");
-        check(Actions.placeTile(w, p, all, 7, 5, 0, Tile.WALL).size() == 1, "valid place");
+        check(Actions.placeTile(w, p, all, 20, 5, 0, 0).isEmpty(), "out of reach");
+        check(Actions.placeTile(w, p, all, 0, 5, 0, 0).isEmpty(), "border");
+        check(Actions.placeTile(w, p, all, -1, 5, 0, 0).isEmpty(), "outside");
+        check(Actions.placeTile(w, p, all, 5, 5, 0, 0).isEmpty(), "cannot wall yourself in");
+        check(Actions.placeTile(w, p, all, 7, 5, 1, 0).isEmpty(), "other layer");
+        check(Actions.placeTile(w, p, all, 7, 5, 0, 1).isEmpty(), "wood is not a block");
+        check(Actions.placeTile(w, p, all, 7, 5, 0, 9).isEmpty(), "empty slot");
+        check(Actions.placeTile(w, p, all, 7, 5, 0, 0).size() == 1 && p.inventory.count(Item.WALL) == 1,
+                "placing uses the block up");
         w.set(6, 6, 0, Tile.IRON_ORE);
-        check(Actions.placeTile(w, p, all, 6, 6, 0, Tile.WALL).isEmpty(), "ore not overwritten");
+        check(Actions.placeTile(w, p, all, 6, 6, 0, 0).isEmpty(), "only bare ground can be covered");
         check(Actions.breakTile(w, p, all, 6, 6, 0, Tool.PICKAXE).size() == 1 && w.get(6, 6, 0) == Tile.DIRT, "mine");
-        check(p.resources.get(Tile.IRON_ORE) == 1, "ore collected");
+        check(p.inventory.count(Item.IRON_ORE) == 1, "ore collected");
+        Player full = new Player(5.5f, 5.5f, 0);
+        for (int i = 0; i < full.inventory.size(); i++) {
+            full.inventory.set(i, new Item.Stack(Item.SWORD, 1));
+        }
+        w.set(6, 6, 0, Tile.IRON_ORE);
+        check(Actions.breakTile(w, full, List.of(full), 6, 6, 0, Tool.PICKAXE).isEmpty()
+                && w.get(6, 6, 0) == Tile.IRON_ORE, "a full inventory keeps the ore in the ground");
+    }
+
+    private static void crafting() {
+        World w = new World(16, 16, 1);
+        Player p = new Player(5.5f, 5.5f, 0);
+        p.inventory.add(Item.WOOD, 2);
+        check(!Recipe.byId("core:chest").craft(w, p), "needs materials");
+        check(Recipe.byId("core:planks").craft(w, p) && Recipe.byId("core:planks").craft(w, p), "planks by hand");
+        check(p.inventory.count(Item.PLANKS) == 8 && p.inventory.count(Item.WOOD) == 0, "inputs used");
+        check(!Recipe.byId("core:chest").craft(w, p) && p.inventory.count(Item.PLANKS) == 8, "needs a workbench");
+        w.set(12, 5, 0, Tile.WORKBENCH);
+        check(!Recipe.byId("core:chest").craft(w, p), "workbench too far");
+        w.set(7, 5, 0, Tile.WORKBENCH);
+        check(Recipe.byId("core:chest").craft(w, p) && p.inventory.count(Item.CHEST) == 1, "chest at the bench");
+        check(Recipe.byId("no:such") == null, "unknown recipe");
+        Inventory a = new Inventory(3);
+        a.add(Item.STONE, 998);
+        a.add(Item.STONE, 5);
+        check(a.get(0).count() == 999 && a.get(1).count() == 4, "stacks split at the limit");
+        Inventory.move(a, 1, a, 2);
+        check(a.get(1) == null && a.get(2).count() == 4, "move");
+        check(!a.add(Item.PICKAXE, 2), "all or nothing");
+        for (Recipe r : Recipe.ALL) {
+            check(r.output() != null && r.count() > 0 && !r.inputs().isEmpty(), r.id());
+        }
+        World deep = new World(16, 16, 2);
+        deep.set(5, 5, 1, Tile.CHEST);
+        Player digger = new Player(5.5f, 5.5f, 0);
+        check(Actions.changeLayer(deep, digger, 1, Tool.AXE).isEmpty(), "no digging through furniture");
+        deep.set(5, 5, 1, Tile.DIRT);
+        Actions.changeLayer(deep, digger, 1, Tool.SHOVEL);
+        Actions.changeLayer(deep, digger, -1, Tool.SHOVEL);
+        check(digger.inventory.isEmpty(), "ladders mint nothing");
     }
 
     private static void toolRoles() {
@@ -101,15 +151,15 @@ public final class SelfTest {
         World w = new World(16, 16, 3);
         w.set(5, 5, 1, Tile.IRON_ORE);
         Player p = new Player(5.5f, 5.5f, 0);
-        check(Actions.changeLayer(w, p, 1, Tool.AXE).isEmpty() && p.z() == 0 && p.resources.isEmpty(),
+        check(Actions.changeLayer(w, p, 1, Tool.AXE).isEmpty() && p.z() == 0 && p.inventory.isEmpty(),
                 "shift cannot bypass tools");
-        check(!Actions.changeLayer(w, p, 1, Tool.PICKAXE).isEmpty() && p.resources.get(Tile.IRON_ORE) == 1,
+        check(!Actions.changeLayer(w, p, 1, Tool.PICKAXE).isEmpty() && p.inventory.count(Item.IRON_ORE) == 1,
                 "pickaxe digs down");
         w.set(5, 5, 2, Tile.DIRT);
         check(!Actions.changeLayer(w, p, 1, null).isEmpty() && p.z() == 2, "open space is free");
         Player forager = new Player(9.5f, 9.5f, 0);
         w.set(9, 9, 1, Tile.MUSHROOM);
-        check(!Actions.changeLayer(w, forager, 1, Tool.SWORD).isEmpty() && forager.resources.isEmpty(),
+        check(!Actions.changeLayer(w, forager, 1, Tool.SWORD).isEmpty() && forager.inventory.isEmpty(),
                 "the sword does not harvest by moving");
         w.set(7, 5, 2, Tile.TREE);
         check(Actions.breakTile(w, p, List.of(p), 7, 5, 2, Tool.PICKAXE).isEmpty(), "wrong tool");
@@ -130,7 +180,7 @@ public final class SelfTest {
         check(Actions.changeLayer(w, p, 1, Tool.PICKAXE).size() == 2 && p.z() == 1, "dig down");
         check(p.x() == 5.5f && p.y() == 5.5f && !new Simulation(w, p).blocked(p.x(), p.y()), "not stuck in rock");
         check(w.get(5, 5, 0) == Tile.LADDER && w.get(5, 5, 1) == Tile.LADDER, "ladders");
-        check(p.resources.get(Tile.COAL_ORE) == 1, "ore collected while digging");
+        check(p.inventory.count(Item.COAL) == 1, "ore collected while digging");
         Actions.changeLayer(w, p, 1, Tool.PICKAXE);
         check(Actions.changeLayer(w, p, 1, Tool.PICKAXE).isEmpty() && p.z() == 2, "bottom layer");
         Actions.changeLayer(w, p, -1, Tool.PICKAXE);
@@ -171,7 +221,7 @@ public final class SelfTest {
         forest.set(7, 5, 0, Tile.TREE);
         Player woodcutter = new Player(5.5f, 5.5f, 0);
         Actions.breakTile(forest, woodcutter, List.of(woodcutter), 7, 5, 0, Tool.AXE);
-        check(forest.get(7, 5, 0) == Tile.GRASS && woodcutter.resources.get(Tile.TREE) == 1, "felling");
+        check(forest.get(7, 5, 0) == Tile.GRASS && woodcutter.inventory.count(Item.WOOD) == 3, "felling");
         check(a.get(46, 50, 0) == Tile.LADDER && a.get(46, 50, 1) == Tile.LADDER, "cave entrance");
     }
 
@@ -200,6 +250,7 @@ public final class SelfTest {
                         pack.resolve("textures/skins/" + skin + "/" + view + ".png")), skin + " " + view);
             }
         }
+        check(Files.exists(pack.resolve("textures/items/wood.png")), "wood picture");
         java.util.Properties tools = new java.util.Properties();
         try (var reader = Files.newBufferedReader(pack.resolve("tools.properties"))) {
             tools.load(reader);
@@ -223,24 +274,52 @@ public final class SelfTest {
         } catch (IOException e) {
             check(true, "locked");
         }
+        server.give("local", Item.WALL, 2);   // slot 4
+        server.give("local", Item.CHEST, 1);  // slot 5
+        server.give("local", Item.STONE, 10); // slot 6
         ClientView view = new ClientView(server.connect());
         view.send(new ClientMessage.Join("local"));
         server.tick();
         view.receive();
-        check(view.ready(), "joined");
-        view.send(new ClientMessage.PlaceTile(46, 46, 0, "core:wall"));
-        view.send(new ClientMessage.PlaceTile(46, 47, 0, "no:such"));
-        view.send(new ClientMessage.Hold("core:axe"));
+        check(view.ready() && view.inventory().get(0).item() == Item.PICKAXE, "joined with tools");
+        view.send(new ClientMessage.SelectSlot(4));
+        view.send(new ClientMessage.PlaceTile(46, 46, 0));
+        view.send(new ClientMessage.SelectSlot(2));
         view.send(new ClientMessage.BreakTile(46, 46, 0));
         server.tick();
         view.receive();
         check(view.world().get(46, 46, 0) == Tile.WALL, "server rejects the wrong tool");
-        view.send(new ClientMessage.Hold("core:pickaxe"));
+        view.send(new ClientMessage.SelectSlot(0));
         view.send(new ClientMessage.BreakTile(46, 46, 0));
         server.tick();
         view.receive();
-        check(view.world().get(46, 46, 0) == Tile.DIRT, "server accepts the right tool");
-        view.send(new ClientMessage.PlaceTile(46, 46, 0, "core:wall"));
+        check(view.world().get(46, 46, 0) == Tile.DIRT && view.inventory().count(Item.WALL) == 2,
+                "server accepts the right tool and returns the block");
+        view.send(new ClientMessage.PlaceTile(46, 47, 0));
+        server.tick();
+        view.receive();
+        check(view.world().get(46, 47, 0) == Tile.GRASS, "holding a tool places nothing");
+        view.send(new ClientMessage.SelectSlot(4));
+        view.send(new ClientMessage.PlaceTile(46, 46, 0));
+        view.send(new ClientMessage.SelectSlot(5));
+        view.send(new ClientMessage.PlaceTile(47, 46, 0));
+        view.send(new ClientMessage.OpenChest(47, 46, 0));
+        view.send(new ClientMessage.QuickMove(ClientMessage.INVENTORY, 6));
+        server.tick();
+        view.receive();
+        check(view.chest() != null && view.chest().count(Item.STONE) == 10
+                && view.inventory().count(Item.STONE) == 0, "stored in the chest");
+        view.send(new ClientMessage.SelectSlot(2));
+        view.send(new ClientMessage.BreakTile(47, 46, 0));
+        server.tick();
+        view.receive();
+        check(view.world().get(47, 46, 0) == Tile.CHEST, "a full chest cannot be broken");
+        view.send(new ClientMessage.CloseChest());
+        view.send(new ClientMessage.QuickMove(ClientMessage.CHEST, 0));
+        server.tick();
+        view.receive();
+        check(view.chest() == null && view.inventory().count(Item.STONE) == 0, "closed chest gives nothing");
+        view.send(new ClientMessage.OpenChest(47, 46, 0));
         view.send(new ClientMessage.InputDir(50, 0));
         for (int i = 0; i < 30; i++) {
             server.tick();
@@ -250,9 +329,11 @@ public final class SelfTest {
         float x = view.interpolated(1f).x();
         check(x > 49f && x < 51.2f, "speed is set by the server, x=" + x);
         view.send(new ClientMessage.InputDir(0, 0));
+        view.send(new ClientMessage.SelectSlot(0));
         view.send(new ClientMessage.ChangeLayer(1));
         server.tick();
         view.receive();
+        check(view.chest() == null, "leaving the layer closes the chest");
         check(view.interpolated(0).z() == 1, "client sees new layer");
         view.send(new ClientMessage.Leave());
         server.close();
@@ -265,9 +346,34 @@ public final class SelfTest {
         reloaded.receive();
         check(reloaded.world().get(46, 46, 0) == Tile.WALL, "tile persisted");
         check(reloaded.interpolated(0).z() == 1, "depth persisted");
+        check(reloaded.inventory().ids().equals(view.inventory().ids())
+                && reloaded.inventory().counts().equals(view.inventory().counts()), "inventory persisted");
         check(Arrays.equals(TileCodec.encode(view.world()).tiles(),
                 TileCodec.encode(reloaded.world()).tiles()), "whole world identical");
         again.close();
+        try (WorldStore saved = WorldStore.open(home, "t")) {
+            check(saved.loadOrCreate(1).chests().get(new Pos(47, 46, 0)).count(Item.STONE) == 10, "chest persisted");
+        }
+    }
+
+    /** A save written by the previous version, with resource counts and no inventory. */
+    private static void oldSave(Path home) throws IOException {
+        Path file = home.resolve("worlds/old/world.dat");
+        Files.createDirectories(file.getParent());
+        try (var in = SelfTest.class.getResourceAsStream("/world-v1.dat")) {
+            Files.copy(in, file);
+        }
+        byte[] original = Files.readAllBytes(file);
+        GameServer server = new GameServer(WorldStore.open(home, "old"), 1);
+        server.close();
+        try (WorldStore store = WorldStore.open(home, "old")) {
+            WorldStore.Data data = store.loadOrCreate(1);
+            Inventory items = data.players().get("local").inventory;
+            check(data.world().get(3, 3, 0) == Tile.WALL && data.world().get(2, 2, 1) == Tile.IRON_ORE, "old world");
+            check(items.get(0).item() == Item.PICKAXE && items.count(Item.WOOD) == 9 && items.count(Item.COAL) == 120
+                    && items.count(Item.IRON_ORE) == 2 && items.count(Item.MUSHROOM) == 1, "old resources become items");
+        }
+        check(Arrays.equals(Files.readAllBytes(file.resolveSibling("world.dat.v1")), original), "old file kept");
     }
 
     private static void buriedOre(Path home) throws IOException {
@@ -282,13 +388,14 @@ public final class SelfTest {
         rock.set(7, 5, 1, Tile.IRON_ORE);
         rock.set(8, 5, 1, Tile.STONE);
         Player miner = new Player(5.5f, 5.5f, 1);
+        miner.inventory.addStarterKit();
         try (WorldStore store = WorldStore.open(home, "buried")) {
             store.save(new WorldStore.Data(1, rock, new java.util.LinkedHashMap<>(java.util.Map.of("local", miner))));
         }
         GameServer server = new GameServer(WorldStore.open(home, "buried"), 1);
         ClientView view = new ClientView(server.connect());
         view.send(new ClientMessage.Join("local"));
-        view.send(new ClientMessage.Hold("core:pickaxe"));
+        view.send(new ClientMessage.SelectSlot(0));
         server.tick();
         view.receive();
         check(view.world().get(7, 5, 1) == Tile.STONE, "buried ore is sent as stone");

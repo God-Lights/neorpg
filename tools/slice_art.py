@@ -301,10 +301,19 @@ def build_tiles():
     thing("gear_block", cut((790, 1170, 962, 1340)), 48, 48)
     thing("tree", cut((968, 1525, 1160, 1880)), 64, 104)
     thing("mushroom", cut((1570, 1560, 1695, 1692)), 36, 36)
-    # Not used yet: these need inventory and crafting.
-    thing("workbench", cut((1160, 1185, 1512, 1508)), 72, 64)
+    thing("workbench", cut((1160, 1185, 1512, 1508)), 48, 46)
+    thing("chest", cut((55, 1645, 228, 1828)), 46, 44)
+    # Not used yet.
     thing("mana_furnace", cut((1540, 1168, 1880, 1518)), 64, 68)
-    thing("chest", cut((55, 1645, 228, 1828)), 48, 46)
+
+    # A cut log for the wood item, in the sheet's browns.
+    log = Image.new("RGBA", (16, 16))
+    d = ImageDraw.Draw(log)
+    for x, y in ((0, 8), (7, 8), (4, 1)):     # three stacked logs, seen end on
+        d.ellipse((x, y, x + 8, y + 7), fill=(214, 170, 110, 255), outline=(92, 57, 32, 255))
+        d.ellipse((x + 2, y + 2, x + 6, y + 5), outline=(150, 105, 62, 255))
+        d.point((x + 4, y + 3), fill=(150, 105, 62, 255))
+    log.resize((32, 32), Image.NEAREST).save(OUT / "items/wood.png")
 
     wood, light, dark = (150, 98, 55, 255), (205, 158, 92, 255), (27, 21, 18, 255)
     ladder = Image.new("RGBA", (16, 16))

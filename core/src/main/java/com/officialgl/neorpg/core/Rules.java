@@ -11,13 +11,7 @@ public final class Rules {
 
     public static boolean canSetTile(World world, Player actor, Collection<Player> players,
             int x, int y, int z, Tile tile) {
-        if (z != actor.z() || !world.contains(x, y, z) || world.isBorder(x, y)
-                || world.get(x, y, z) == tile) {
-            return false;
-        }
-        float dx = x + 0.5f - actor.x();
-        float dy = y + 0.5f - actor.y();
-        if (dx * dx + dy * dy > REACH * REACH) {
+        if (!inReach(world, actor, x, y, z) || world.isBorder(x, y) || world.get(x, y, z) == tile) {
             return false;
         }
         if (!tile.walkable) {
@@ -28,6 +22,20 @@ public final class Rules {
             }
         }
         return true;
+    }
+
+    public static boolean inReach(World world, Player actor, int x, int y, int z) {
+        float dx = x + 0.5f - actor.x();
+        float dy = y + 0.5f - actor.y();
+        return z == actor.z() && world.contains(x, y, z) && dx * dx + dy * dy <= REACH * REACH;
+    }
+
+    /** Blocks only go onto bare ground or water, so nothing already there gets lost. */
+    public static boolean canPlace(World world, Player actor, Collection<Player> players,
+            int x, int y, int z, Tile tile) {
+        Tile there = world.get(x, y, z);
+        return tile.placeable && (there == Tile.GRASS || there == Tile.DIRT || there == Tile.WATER)
+                && canSetTile(world, actor, players, x, y, z, tile);
     }
 
     /** Whether the held tool is the right one for this tile. */
@@ -69,7 +77,7 @@ public final class Rules {
         int y = (int) Math.floor(player.y());
         int target = player.z() + dz;
         boolean open = world.contains(x, y, target) && !world.isBorder(x, y)
-                && world.get(x, y, target) != Tile.WATER;
+                && world.get(x, y, target) != Tile.WATER && !world.get(x, y, target).isStation();
         return open ? world.get(x, y, target) : null;
     }
 

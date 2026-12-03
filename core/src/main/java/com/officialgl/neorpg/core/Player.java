@@ -1,7 +1,5 @@
 package com.officialgl.neorpg.core;
 
-import java.util.EnumMap;
-
 /** Position is the centre of a square hitbox, in tile units, on layer z. */
 public final class Player {
     public static final float SIZE = 0.7f;
@@ -10,8 +8,7 @@ public final class Player {
     private float x;
     private float y;
     private int z;
-    /** Mined resource counts. */
-    public final EnumMap<Tile, Integer> resources = new EnumMap<>(Tile.class);
+    public final Inventory inventory = new Inventory(Inventory.PLAYER_SLOTS);
 
     public Player(float x, float y, int z) {
         this.x = x;

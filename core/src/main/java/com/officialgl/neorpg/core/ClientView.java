@@ -4,7 +4,6 @@ import com.officialgl.neorpg.core.net.ClientMessage;
 import com.officialgl.neorpg.core.net.Connection;
 import com.officialgl.neorpg.core.net.ServerMessage;
 import java.util.ArrayDeque;
-import java.util.EnumMap;
 
 /** The client's own copy of the game, built only from server messages. */
 public final class ClientView {
@@ -14,7 +13,9 @@ public final class ClientView {
     private World world;
     private double renderTick;
     private String notice = "";
-    public final EnumMap<Tile, Integer> resources = new EnumMap<>(Tile.class);
+    private Inventory inventory = new Inventory(Inventory.PLAYER_SLOTS);
+    private Inventory chest;
+    private Pos chestPos;
 
     public ClientView(Connection<ServerMessage, ClientMessage> connection) {
         this.connection = connection;
@@ -49,13 +50,32 @@ public final class ClientView {
                 }
                 case ServerMessage.TileChanged change -> world.set(
                         change.x(), change.y(), change.z(), Tile.byId(change.tileId()));
-                case ServerMessage.Inventory inventory -> {
-                    resources.clear();
-                    inventory.resources().forEach((id, count) -> resources.put(Tile.byId(id), count));
+                case ServerMessage.InventoryState state ->
+                        inventory = Inventory.of(state.ids(), state.counts());
+                case ServerMessage.ChestState state -> {
+                    chest = Inventory.of(state.ids(), state.counts());
+                    chestPos = new Pos(state.x(), state.y(), state.z());
+                }
+                case ServerMessage.ChestClosed closed -> {
+                    chest = null;
+                    chestPos = null;
                 }
                 case ServerMessage.Notice text -> notice = text.text();
             }
         }
+    }
+
+    public Inventory inventory() {
+        return inventory;
+    }
+
+    /** The open chest, or null. */
+    public Inventory chest() {
+        return chest;
+    }
+
+    public Pos chestPos() {
+        return chestPos;
     }
 
     public boolean ready() {
@@ -97,7 +117,7 @@ public final class ClientView {
         float alpha = span <= 0 ? 1f : (float) Math.clamp((renderTick - from.tick()) / span, 0, 1);
         Player player = new Player(from.x() + (to.x() - from.x()) * alpha,
                 from.y() + (to.y() - from.y()) * alpha, latest.z());
-        player.resources.putAll(resources);
+        player.inventory.copyFrom(inventory);
         return player;
     }
 }

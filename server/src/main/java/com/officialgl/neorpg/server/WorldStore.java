@@ -1,6 +1,9 @@
 package com.officialgl.neorpg.server;
 
+import com.officialgl.neorpg.core.Inventory;
+import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
+import com.officialgl.neorpg.core.Pos;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.TileCodec;
 import com.officialgl.neorpg.core.World;
@@ -29,10 +32,14 @@ import java.util.zip.GZIPOutputStream;
 /** One world folder: worlds/NAME/world.dat. Holds a lock so only one server uses it. */
 public final class WorldStore implements AutoCloseable {
     private static final int MAGIC = 0x4E525047; // "NRPG"
-    private static final int VERSION = 1;
+    /** 1: resource counts only. 2: inventory slots and chests. */
+    private static final int VERSION = 2;
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
-    public record Data(long seed, World world, Map<String, Player> players) {
+    public record Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests) {
+        public Data(long seed, World world, Map<String, Player> players) {
+            this(seed, world, players, new LinkedHashMap<>());
+        }
     }
 
     public final Path folder;
@@ -81,11 +88,27 @@ public final class WorldStore implements AutoCloseable {
             return new Data(newSeed, world, new LinkedHashMap<>());
         }
         try {
+            if (version(file) < VERSION) {
+                // Keep the old format around: older builds cannot read the new one.
+                Path old = folder.resolve("world.dat.v1");
+                if (!Files.exists(old)) {
+                    Files.copy(file, old);
+                }
+            }
             return read(file);
         } catch (IOException | IllegalArgumentException e) {
             // Never replace a save we cannot read.
             throw new IOException("cannot read " + file + " (a previous copy may be in world.dat.bak): "
                     + e.getMessage(), e);
+        }
+    }
+
+    private static int version(Path file) throws IOException {
+        try (DataInputStream in = new DataInputStream(new GZIPInputStream(Files.newInputStream(file)))) {
+            if (in.readInt() != MAGIC) {
+                throw new IOException("not a NEORPG world");
+            }
+            return in.readInt();
         }
     }
 
@@ -96,7 +119,7 @@ public final class WorldStore implements AutoCloseable {
                 throw new IOException("not a NEORPG world");
             }
             int version = in.readInt();
-            if (version != VERSION) {
+            if (version < 1 || version > VERSION) {
                 throw new IOException("unsupported save version " + version);
             }
             long seed = in.readLong();
@@ -116,16 +139,64 @@ public final class WorldStore implements AutoCloseable {
             for (int i = 0; i < count; i++) {
                 String id = in.readUTF();
                 Player player = new Player(in.readFloat(), in.readFloat(), in.readInt());
-                int resources = in.readInt();
-                for (int j = 0; j < resources; j++) {
-                    player.resources.put(Tile.byId(in.readUTF()), in.readInt());
+                if (version == 1) {
+                    migrateResources(in, player.inventory);
+                } else {
+                    readSlots(in, player.inventory);
                 }
                 players.put(id, player);
+            }
+            Map<Pos, Inventory> chests = new LinkedHashMap<>();
+            if (version >= 2) {
+                int total = in.readInt();
+                for (int i = 0; i < total; i++) {
+                    Pos pos = new Pos(in.readInt(), in.readInt(), in.readInt());
+                    Inventory chest = new Inventory(Inventory.CHEST_SLOTS);
+                    readSlots(in, chest);
+                    chests.put(pos, chest);
+                }
             }
             if (in.read() != -1) {
                 throw new IOException("unexpected data at end of save");
             }
-            return new Data(seed, world, players);
+            return new Data(seed, world, players, chests);
+        }
+    }
+
+    /** Version 1 only counted mined tiles. Those become items, next to the starting tools. */
+    private static void migrateResources(DataInputStream in, Inventory inventory) throws IOException {
+        inventory.addStarterKit();
+        int kinds = in.readInt();
+        for (int i = 0; i < kinds; i++) {
+            Item.Stack drop = Item.dropOf(Tile.byId(in.readUTF()));
+            int count = in.readInt();
+            if (drop != null && count > 0
+                    && !inventory.add(drop.item(), Math.multiplyExact(count, drop.count()))) {
+                throw new IOException("old resources do not fit in an inventory");
+            }
+        }
+    }
+
+    private static void readSlots(DataInputStream in, Inventory inventory) throws IOException {
+        int size = in.readInt();
+        if (size != inventory.size()) {
+            throw new IOException("unexpected inventory size " + size);
+        }
+        for (int i = 0; i < size; i++) {
+            String id = in.readUTF();
+            int count = in.readInt();
+            if (!id.isEmpty()) {
+                inventory.set(i, new Item.Stack(Item.byId(id), count));
+            }
+        }
+    }
+
+    private static void writeSlots(DataOutputStream out, Inventory inventory) throws IOException {
+        out.writeInt(inventory.size());
+        for (int i = 0; i < inventory.size(); i++) {
+            Item.Stack stack = inventory.get(i);
+            out.writeUTF(stack == null ? "" : stack.item().id);
+            out.writeInt(stack == null ? 0 : stack.count());
         }
     }
 
@@ -183,11 +254,14 @@ public final class WorldStore implements AutoCloseable {
             out.writeFloat(player.x());
             out.writeFloat(player.y());
             out.writeInt(player.z());
-            out.writeInt(player.resources.size());
-            for (Map.Entry<Tile, Integer> resource : player.resources.entrySet()) {
-                out.writeUTF(resource.getKey().id);
-                out.writeInt(resource.getValue());
-            }
+            writeSlots(out, player.inventory);
+        }
+        out.writeInt(data.chests().size());
+        for (Map.Entry<Pos, Inventory> entry : data.chests().entrySet()) {
+            out.writeInt(entry.getKey().x());
+            out.writeInt(entry.getKey().y());
+            out.writeInt(entry.getKey().z());
+            writeSlots(out, entry.getValue());
         }
     }
 

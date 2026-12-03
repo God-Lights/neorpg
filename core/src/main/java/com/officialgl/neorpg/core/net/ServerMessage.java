@@ -1,7 +1,7 @@
 package com.officialgl.neorpg.core.net;
 
 import com.officialgl.neorpg.core.TileCodec;
-import java.util.Map;
+import java.util.List;
 
 public sealed interface ServerMessage {
     record Welcome(String playerId, TileCodec.Encoded world) implements ServerMessage {
@@ -16,7 +16,14 @@ public sealed interface ServerMessage {
     record TileChanged(int x, int y, int z, String tileId) implements ServerMessage {
     }
 
-    record Inventory(Map<String, Integer> resources) implements ServerMessage {
+    /** Item id ("" for empty) and count for every slot. */
+    record InventoryState(List<String> ids, List<Integer> counts) implements ServerMessage {
+    }
+
+    record ChestState(int x, int y, int z, List<String> ids, List<Integer> counts) implements ServerMessage {
+    }
+
+    record ChestClosed() implements ServerMessage {
     }
 
     record Notice(String text) implements ServerMessage {

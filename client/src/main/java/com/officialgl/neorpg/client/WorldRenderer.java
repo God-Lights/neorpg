@@ -2,6 +2,7 @@ package com.officialgl.neorpg.client;
 
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.World;
@@ -17,7 +18,8 @@ final class WorldRenderer {
     }
 
     /** How the player looks this frame. */
-    record Pose(Art.Skin skin, int faceX, int faceY, float walkTime, float swing, Held held) {
+    /** held is null with an empty hand. */
+    record Pose(Art.Skin skin, int faceX, int faceY, float walkTime, float swing, Item held) {
     }
 
     void draw(SpriteBatch batch, World world, Player player, Pose pose, float halfW, float halfH) {
@@ -108,6 +110,9 @@ final class WorldRenderer {
 
     private void item(SpriteBatch batch, Art.View view, Pose pose, boolean flip,
             float left, float bottom, float spriteWidth) {
+        if (pose.held() == null) {
+            return;
+        }
         float handX = left + (flip ? spriteWidth - view.handX() * PIXEL : view.handX() * PIXEL);
         float handY = bottom + view.handY() * PIXEL;
         // Tool art faces right from the side and leans left from the front.
@@ -118,8 +123,8 @@ final class WorldRenderer {
         float swing = pose.swing() > 0 ? (float) Math.sin(pose.swing() * Math.PI) * 70f : 0;
         float rotation = towardsRight ? -swing : swing;
 
-        Art.Tool tool = pose.held().tool();
-        if (tool != null) {
+        if (pose.held().tool != null) {
+            Art.ToolArt tool = art.tool(pose.held().tool);
             Art.ToolView image = sideways ? tool.side() : tool.front();
             TextureRegion region = image.sprite();
             float width = region.getRegionWidth() * PIXEL;
@@ -131,7 +136,7 @@ final class WorldRenderer {
                     width, height, rotation, mirrored);
             return;
         }
-        TextureRegion region = art.icon(pose.held().block());
+        TextureRegion region = art.icon(pose.held());
         float size = 17 * PIXEL;
         float width = size;
         float height = size * region.getRegionHeight() / region.getRegionWidth();
