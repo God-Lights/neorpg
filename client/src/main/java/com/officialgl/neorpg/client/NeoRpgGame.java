@@ -278,6 +278,8 @@ final class NeoRpgGame extends ApplicationAdapter {
         boolean canBreak = Rules.canBreak(view.world(), player, List.of(player), tx, ty, z, tool);
         boolean inReach = Rules.inReach(view.world(), player, tx, ty, z) && !view.world().isBorder(tx, ty);
         boolean water = inReach && target == Tile.WATER;
+        // Only an empty hand or a tool drinks straight from the water.
+        boolean drinks = water && (held == null || held.tool != null);
         batch.setColor(canBreak ? new Color(1, 1, 1, 0.25f) : new Color(1, 0.2f, 0.2f, 0.2f));
         batch.draw(art.white, tx, ty, 1, 1);
 
@@ -295,7 +297,7 @@ final class NeoRpgGame extends ApplicationAdapter {
         }
         // Only explain when the player actually tries, so the hint is not always on screen.
         hint = "";
-        if (water && (held == null || held.places == null)) {
+        if (water && (drinks || held == Item.BOTTLE)) {
             hint = held == Item.BOTTLE ? "click: fill the bottle"
                     : "right click: drink (risky)   bottle (3 planks): scoop";
             // The left button fills a bottle too: it is what one tries first.
@@ -324,7 +326,10 @@ final class NeoRpgGame extends ApplicationAdapter {
                 stopMining();
                 return;
             }
-            if (inReach && target == Tile.TREE) {
+            // Food in hand wins: eating in a forest should not shake whatever is under the mouse.
+            if (held != null && held.food() != null) {
+                view.send(new ClientMessage.Consume());
+            } else if (inReach && target == Tile.TREE) {
                 view.send(new ClientMessage.ShakeTree(tx, ty, z));
                 renderer.shake(tx, ty);
                 stopMining();
@@ -332,10 +337,8 @@ final class NeoRpgGame extends ApplicationAdapter {
             }
             if (held == Item.BOTTLE && water) {
                 view.send(new ClientMessage.FillBottle(tx, ty, z));
-            } else if (water && (held == null || held.tool != null)) {
+            } else if (drinks) {
                 view.send(new ClientMessage.DrinkWater(tx, ty, z));
-            } else if (held != null && held.food() != null) {
-                view.send(new ClientMessage.Consume());
             }
         }
         mineAt(new Pos(tx, ty, z), breaking && canBreak && digFrom < 0, target);
