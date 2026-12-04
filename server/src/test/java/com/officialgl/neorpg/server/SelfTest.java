@@ -927,6 +927,9 @@ public final class SelfTest {
                 if pcall(string.rep, "x", 1e9) then out[#out + 1] = "big rep" end
                 if pcall(("x").rep, "x", 1e9) then out[#out + 1] = "big method rep" end
                 if pcall(table.unpack, {}, 1, 1e9) then out[#out + 1] = "big unpack" end
+                local big = string.rep("x", 600000)
+                if pcall(table.concat, {big, big}) then out[#out + 1] = "big concat" end
+                if table.concat({"a", "b", 3}, "-") ~= "a-b-3" then out[#out + 1] = "broken concat" end
                 neorpg.on("join", function(p)
                     local x, y, z = player.position(p)
                     player.notice(p, "leaks:" .. table.concat(out, ",") .. " at " .. z)
@@ -939,7 +942,9 @@ public final class SelfTest {
                 {"neorpg.on('join', function() while true do end end)", "too long"},
                 {"neorpg.on('join', function() while true do pcall(function() while true do end end) end end)", "too long"},
                 {"neorpg.on('join', function() local c = coroutine.wrap(function() while true do end end) while true do pcall(c) end end)", ""},
-                {"neorpg.on('join', function() local s = 'xxxxxxxx' while true do s = s .. s end end)", ""},
+                {"neorpg.on('join', function() local s = 'xxxxxxxx' while true do s = s .. s end end)", "over 1 MB"},
+                {"neorpg.on('join', function() local s = 'xxxxxxxx' for i = 1, 26 do s = s .. s end s:byte(1) end)", "over 1 MB"},
+                {"local s = 'xxxxxxxx' s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s s=s..s print(s:upper())", "over 1 MB"},
                 {"neorpg.on('join', function() local t = {} while true do t[#t+1] = string.rep('x', 1048576) end end)", ""},
                 {"local t = {} while true do t[#t+1] = string.rep('x', 1048576) end", "memory"},
                 {"neorpg.on('join', function() local t = {} while true do t[#t+1] = {1,2,3,4,5,6,7,8} end end)", ""},
@@ -947,6 +952,8 @@ public final class SelfTest {
                 {"neorpg.on('join', function() ('a'):rep(5000):find('.-.-.-.-.-b$') end)", "too long"},
                 {"neorpg.on('join', function() for i = 1, 1000 do world.set(1, 1, 1, 'core:dirt') end end)", "too many changes"},
                 {"neorpg.on('join', function() error('boom') end)", "boom"},
+                {"for i = 1, 32 do neorpg.on('join', function() local t = os.clock() while os.clock() - t < 0.01 do end end) end", "too long"},
+                {"neorpg.on('join', function() local s = string.rep('x', 1000000) s:gsub('.', s) end)", ""},
                 {"this is not lua", ""},
                 {"neorpg.on('explode', print)", "unknown event"}};
         for (String[] attack : hostile) {
@@ -960,6 +967,27 @@ public final class SelfTest {
                 host.join("local");
                 check(host.takeProblems().isEmpty(), "a stopped mod stays off");
             }
+        }
+        // A string that would materialise to gigabytes is stopped while it is still only a promise.
+        try (ModHost host = mod(home, new Fake(),
+                "neorpg.on('join', function() local s = 'xxxxxxxx' while true do s = s .. s end end)")) {
+            long bytes = host.stoppedAfterBytes();
+            System.out.println("doubling string stopped after " + bytes / 1024 + " KB allocated: " + host.takeProblems());
+            check(bytes < 8L << 20, "doubling allocates almost nothing: " + bytes);
+        }
+        try (ModHost host = mod(home, new Fake(),
+                "neorpg.on('tick', function() local t = os.clock() while os.clock() - t < 0.012 do end end)")) {
+            for (int i = 0; i < 40; i++) {
+                host.tick(i);
+            }
+            check(host.takeProblems().get(0).contains("too slow"), "steadily slow ticks are switched off");
+        }
+        try (ModHost host = mod(home, new Fake(),
+                "neorpg.on('join', function() local n = 0 for i = 1, 100000 do n = n + i end end)")) {
+            long start = System.nanoTime();
+            host.join("local");
+            System.out.println("100k loop under the sandbox: " + (System.nanoTime() - start) / 1_000_000 + " ms");
+            check(host.takeProblems().isEmpty(), "ordinary work stays within budget");
         }
         Fake calm = new Fake();
         try (ModHost host = mod(home, calm, "local n = 0 neorpg.on('tick', function() n = n + 1 player.notice('local', 'tick ' .. n) end)")) {

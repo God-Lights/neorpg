@@ -12,18 +12,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 import org.squiddev.cobalt.Constants;
 import org.squiddev.cobalt.LuaError;
 import org.squiddev.cobalt.LuaState;
+import org.squiddev.cobalt.LuaString;
 import org.squiddev.cobalt.LuaTable;
 import org.squiddev.cobalt.LuaThread;
 import org.squiddev.cobalt.LuaValue;
 import org.squiddev.cobalt.Varargs;
 import org.squiddev.cobalt.compiler.LoadState;
+import org.squiddev.cobalt.debug.DebugFrame;
 import org.squiddev.cobalt.function.LuaFunction;
 import org.squiddev.cobalt.function.RegisteredFunction;
 import org.squiddev.cobalt.interrupt.InterruptAction;
@@ -52,6 +50,9 @@ public final class ModHost implements AutoCloseable {
 
     private static final long LOAD_NANOS = 200_000_000;
     private static final long CALL_NANOS = 50_000_000;
+    /** A mod whose tick handlers average more than this is switched off. */
+    private static final long TICK_AVERAGE_NANOS = 5_000_000;
+    private static final int TICKS_BEFORE_JUDGING = 10;
     private static final long CALL_BYTES = 64L * 1024 * 1024;
     private static final int LONGEST_STRING = 1 << 20;
     private static final int CHANGES_PER_CALL = 256;
@@ -71,7 +72,11 @@ public final class ModHost implements AutoCloseable {
         boolean dead;
         long deadline;
         long allocationLimit;
+        long allocationStart;
         int changes;
+        int checks;
+        long tickAverage;
+        int ticks;
 
         Mod(String id) {
             this.id = id;
@@ -83,15 +88,11 @@ public final class ModHost implements AutoCloseable {
     private final Game game;
     private final List<Mod> mods = new ArrayList<>();
     private final List<String> problems = new ArrayList<>();
-    private final ScheduledExecutorService watchdog;
+    /** Bytes the last stopped call had allocated; for measuring the limit. */
+    private long stoppedAfter;
 
     public ModHost(Game game, List<PackCatalog.Pack> packs) {
         this.game = game;
-        this.watchdog = packs.isEmpty() ? null : Executors.newSingleThreadScheduledExecutor(task -> {
-            Thread thread = new Thread(task, "neorpg-mod-watchdog");
-            thread.setDaemon(true);
-            return thread;
-        });
         for (PackCatalog.Pack pack : packs) {
             load(pack);
         }
@@ -126,8 +127,11 @@ public final class ModHost implements AutoCloseable {
         run(mod, LOAD_NANOS, () -> {
             mod.state = LuaState.builder().interruptHandler(() -> {
                 check(mod);
+                // Ask again at once: the budget is looked at before every instruction.
+                mod.state.interrupt();
                 return InterruptAction.CONTINUE;
             }).build();
+            mod.state.interrupt();
             CoreLibraries.standardGlobals(mod.state);
             restrict(mod);
             LuaFunction chunk;
@@ -145,18 +149,43 @@ public final class ModHost implements AutoCloseable {
         void run() throws LuaError;
     }
 
-    private static com.sun.management.ThreadMXBean allocations() {
-        return (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
-    }
+    private static final com.sun.management.ThreadMXBean THREADS =
+            (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
 
     /** Stops a call that has run too long or allocated too much. Called from inside the VM. */
     private static void check(ModHost.Mod mod) {
-        if (allocations().getCurrentThreadAllocatedBytes() > mod.allocationLimit) {
+        checkStrings(mod);
+        if (THREADS.getCurrentThreadAllocatedBytes() > mod.allocationLimit) {
             throw new Stopped("used too much memory");
         }
-        if (System.nanoTime() > mod.deadline) {
+        if ((++mod.checks & 15) == 0 && System.nanoTime() > mod.deadline) {
             throw new Stopped("took too long");
         }
+    }
+
+    /**
+     * The VM joins strings lazily: {@code s = s .. s} costs nothing until something reads it, and
+     * then allocates it all in one step. So the length of every string in the running function is
+     * looked at before each instruction, which is before anything can read a new one.
+     */
+    private static void checkStrings(Mod mod) {
+        if (mod.state == null) {
+            return;
+        }
+        DebugFrame frame = mod.state.getCurrentThread().getDebugState().getStack(); // null while compiling
+        LuaValue[] registers = frame == null ? null : frame.stack;
+        if (registers != null) {
+            for (LuaValue value : registers) {
+                if (value instanceof LuaString string && string.length() > LONGEST_STRING) {
+                    throw new Stopped("built a string over 1 MB");
+                }
+            }
+        }
+    }
+
+    private static void checkAll(Mod mod) {
+        mod.checks = 15;
+        check(mod);
     }
 
     private void run(Mod mod, long budget, Action action) {
@@ -164,18 +193,15 @@ public final class ModHost implements AutoCloseable {
             return;
         }
         mod.deadline = System.nanoTime() + budget;
-        mod.allocationLimit = allocations().getCurrentThreadAllocatedBytes() + CALL_BYTES;
+        mod.allocationStart = THREADS.getCurrentThreadAllocatedBytes();
+        mod.allocationLimit = mod.allocationStart + CALL_BYTES;
         mod.changes = 0;
-        // The VM only looks at its budget when interrupted, so keep interrupting it.
-        ScheduledFuture<?> timer = watchdog.scheduleAtFixedRate(() -> {
-            LuaState state = mod.state;
-            if (state != null) {
-                state.interrupt();
-            }
-        }, 1, 1, TimeUnit.MILLISECONDS);
+        if (mod.state != null) {
+            mod.state.interrupt();
+        }
         try {
             action.run();
-            check(mod);
+            checkAll(mod);
         } catch (Stopped e) {
             fail(mod, e.getMessage());
         } catch (LuaError e) {
@@ -184,13 +210,12 @@ public final class ModHost implements AutoCloseable {
             fail(mod, e instanceof OutOfMemoryError ? "ran out of memory" : "recursed too deeply");
         } catch (RuntimeException e) {
             fail(mod, e.toString());
-        } finally {
-            timer.cancel(false);
         }
     }
 
     private void fail(Mod mod, String why) {
         mod.dead = true;
+        stoppedAfter = THREADS.getCurrentThreadAllocatedBytes() - mod.allocationStart;
         mod.handlers.clear();
         mod.state = null;
         String text = String.valueOf(why).replace('\n', ' ');
@@ -216,6 +241,7 @@ public final class ModHost implements AutoCloseable {
             return valueOf(between.isEmpty() ? text.repeat(times) : (text + between).repeat(times - 1) + text);
         }).create());
         LuaTable table = (LuaTable) globals.rawget("table");
+        table.rawset("concat", concat());
         // These loop over ranges inside Java, where a mod could not be interrupted.
         table.rawset("move", Constants.NIL);
         table.rawset("unpack", unpack());
@@ -278,6 +304,35 @@ public final class ModHost implements AutoCloseable {
         globals.rawset("player", player);
     }
 
+    /** The library's own version builds the whole result inside Java, where nothing can stop it. */
+    private static LuaValue concat() {
+        return RegisteredFunction.ofV("concat", (state, args) -> {
+            LuaTable list = args.arg(1).checkTable();
+            String between = args.arg(2).optString("");
+            int from = args.arg(3).isNil() ? 1 : args.arg(3).checkInteger();
+            int to = args.arg(4).isNil() ? list.length() : args.arg(4).checkInteger();
+            if ((long) to - from >= 100_000) {
+                throw new LuaError("too many items to concat");
+            }
+            StringBuilder result = new StringBuilder();
+            for (int i = from; i <= to; i++) {
+                LuaValue value = list.rawget(i);
+                if (!value.isString()) {
+                    throw new LuaError("invalid value (at index " + i + ") in table for 'concat'");
+                }
+                if (i > from) {
+                    result.append(between);
+                }
+                String part = value.toString();
+                if ((long) result.length() + part.length() > LONGEST_STRING) {
+                    throw new LuaError("resulting string too large");
+                }
+                result.append(part);
+            }
+            return valueOf(result.toString());
+        }).create();
+    }
+
     private static LuaValue unpack() {
         return RegisteredFunction.ofV("unpack", (state, args) -> {
             LuaTable list = args.arg(1).checkTable();
@@ -300,12 +355,32 @@ public final class ModHost implements AutoCloseable {
         }
     }
 
+    /** All of a mod's handlers for one event share one budget. */
     private void fire(String event, Varargs args) {
         for (Mod mod : mods) {
-            for (LuaFunction handler : List.copyOf(mod.handlers.getOrDefault(event, List.of()))) {
-                run(mod, CALL_NANOS, () -> LuaThread.runMain(mod.state, handler, args));
+            List<LuaFunction> handlers = List.copyOf(mod.handlers.getOrDefault(event, List.of()));
+            if (mod.dead || handlers.isEmpty()) {
+                continue;
+            }
+            long start = System.nanoTime();
+            run(mod, CALL_NANOS, () -> {
+                for (LuaFunction handler : handlers) {
+                    LuaThread.runMain(mod.state, handler, args);
+                }
+            });
+            if (event.equals("tick") && !mod.dead) {
+                // Ticks come three times a second, so they have to be light on average.
+                long spent = System.nanoTime() - start;
+                mod.tickAverage = mod.ticks == 0 ? spent : (mod.tickAverage * 7 + spent) / 8;
+                if (++mod.ticks >= TICKS_BEFORE_JUDGING && mod.tickAverage > TICK_AVERAGE_NANOS) {
+                    fail(mod, "its tick handlers are too slow");
+                }
             }
         }
+    }
+
+    long stoppedAfterBytes() {
+        return stoppedAfter;
     }
 
     public void join(String player) {
@@ -329,8 +404,5 @@ public final class ModHost implements AutoCloseable {
     @Override
     public void close() {
         mods.clear();
-        if (watchdog != null) {
-            watchdog.shutdownNow();
-        }
     }
 }
