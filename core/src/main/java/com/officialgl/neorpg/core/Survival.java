@@ -58,6 +58,14 @@ public final class Survival {
         return true;
     }
 
+    /** A mouthful from open water. */
+    public static void sip(Player player, float luck) {
+        player.thirst = clamp(player.thirst + 3);
+        if (luck < 0.35f) {
+            player.health = clamp(player.health - 3);
+        }
+    }
+
     private static float clamp(float value) {
         return Math.clamp(value, 0, MAX);
     }

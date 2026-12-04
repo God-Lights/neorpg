@@ -277,6 +277,7 @@ public final class GameServer implements AutoCloseable {
                 }
             }
             case ClientMessage.FillBottle f -> fill(session, f.x(), f.y(), f.z());
+            case ClientMessage.DrinkWater d -> drink(session, d.x(), d.y(), d.z());
             case ClientMessage.Craft c -> {
                 Recipe recipe = Recipe.byId(c.recipeId());
                 if (recipe != null && recipe.craft(world, player)) {
@@ -335,7 +336,7 @@ public final class GameServer implements AutoCloseable {
             session.job = null;
             return;
         }
-        if (++job.done < job.tile.hardnessTicks()) {
+        if (++job.done < job.tile.miningTicks(job.pos.z() + job.dz)) {
             return;
         }
         session.job = null;
@@ -468,6 +469,16 @@ public final class GameServer implements AutoCloseable {
                     .filter(m -> near(m, player, NEARBY))
                     .map(m -> new ServerMessage.MobState(m.id, m.type.id, m.x(), m.y(), m.health(), m.hurt()))
                     .toList()));
+        }
+    }
+
+    /** Drinking straight from the water: quick, little, and risky. */
+    private void drink(Session session, int x, int y, int z) {
+        Player player = session.sim.player;
+        if (tick - session.usedAt >= USE_COOLDOWN && Rules.inReach(data.world(), player, x, y, z)
+                && data.world().get(x, y, z) == Tile.WATER) {
+            session.usedAt = tick;
+            Survival.sip(player, random.nextFloat());
         }
     }
 

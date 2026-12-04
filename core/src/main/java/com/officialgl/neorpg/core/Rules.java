@@ -48,7 +48,8 @@ public final class Rules {
             int x, int y, int z, Tool held) {
         // A solid block can only be reached from an open side: dig to it first.
         Tile tile = world.get(x, y, z);
-        return suits(tile, held)
+        // Water cannot be mined: scoop it with a bottle, or fill it by placing a block.
+        return tile != Tile.WATER && suits(tile, held)
                 && (tile.walkable || world.exposed(x, y, z))
                 && canSetTile(world, actor, players, x, y, z, floorAfterBreaking(world, x, y, z));
     }

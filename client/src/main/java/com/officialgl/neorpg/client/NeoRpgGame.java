@@ -24,6 +24,7 @@ import com.officialgl.neorpg.core.MobType;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Pos;
 import com.officialgl.neorpg.core.Rules;
+import com.officialgl.neorpg.core.Simulation;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.Tool;
 import com.officialgl.neorpg.core.net.ClientMessage;
@@ -269,6 +270,7 @@ final class NeoRpgGame extends ApplicationAdapter {
         Tile target = view.world().get(tx, ty, z);
         boolean canBreak = Rules.canBreak(view.world(), player, List.of(player), tx, ty, z, tool);
         boolean inReach = Rules.inReach(view.world(), player, tx, ty, z) && !view.world().isBorder(tx, ty);
+        boolean water = inReach && target == Tile.WATER;
         batch.setColor(canBreak ? new Color(1, 1, 1, 0.25f) : new Color(1, 0.2f, 0.2f, 0.2f));
         batch.draw(art.white, tx, ty, 1, 1);
 
@@ -286,7 +288,14 @@ final class NeoRpgGame extends ApplicationAdapter {
         }
         // Only explain when the player actually tries, so the hint is not always on screen.
         hint = "";
-        if (breaking && inReach && !canBreak && target != Tile.DIRT) {
+        if (water && (held == null || held.places == null)) {
+            hint = held == Item.BOTTLE ? "click: fill the bottle"
+                    : "right click: drink (risky)   bottle (3 planks): scoop";
+            // The left button fills a bottle too: it is what one tries first.
+            if (breaking && held == Item.BOTTLE && Gdx.input.isButtonJustPressed(Buttons.LEFT)) {
+                view.send(new ClientMessage.FillBottle(tx, ty, z));
+            }
+        } else if (breaking && inReach && !canBreak && target != Tile.DIRT) {
             if (!Rules.suits(target, tool)) {
                 hint = need(target);
             } else if (!target.walkable && !view.world().exposed(tx, ty, z)) {
@@ -306,8 +315,10 @@ final class NeoRpgGame extends ApplicationAdapter {
                 stopMining();
                 return;
             }
-            if (held == Item.BOTTLE && inReach && target == Tile.WATER) {
+            if (held == Item.BOTTLE && water) {
                 view.send(new ClientMessage.FillBottle(tx, ty, z));
+            } else if (water && (held == null || held.tool != null)) {
+                view.send(new ClientMessage.DrinkWater(tx, ty, z));
             } else if (held != null && held.food() != null) {
                 view.send(new ClientMessage.Consume());
             }
@@ -346,7 +357,7 @@ final class NeoRpgGame extends ApplicationAdapter {
             serverMining = true;
             view.send(new ClientMessage.StartMining(pos.x(), pos.y(), pos.z()));
         }
-        crack(pos.x(), pos.y(), miningTime / target.hardness());
+        crack(pos.x(), pos.y(), miningTime / (target.miningTicks(pos.z()) * Simulation.TICK));
     }
 
     private void crack(int x, int y, float progress) {
@@ -399,7 +410,7 @@ final class NeoRpgGame extends ApplicationAdapter {
                 view.send(new ClientMessage.ChangeLayer(dz, digFrom));
             }
             layerHint = "digging " + target.shortName().replace('_', ' ') + "  "
-                    + Math.min(99, (int) (digTime / target.hardness() * 100)) + "%";
+                    + Math.min(99, (int) (digTime / (target.miningTicks(player.z() + dz) * Simulation.TICK) * 100)) + "%";
             layerHintTime = 0.15f;
         }
     }
@@ -485,8 +496,8 @@ final class NeoRpgGame extends ApplicationAdapter {
         hud.hotbar(view.inventory(), slot, width);
         String advice = layerHintTime > 0 ? layerHint : hint;
         if (!advice.isEmpty()) {
-            hud.box(width / 2 - 170, 90, 340, 28);
-            font.draw(batch, advice, width / 2 - 170, 109, 340, Align.center, false);
+            hud.box(width / 2 - 220, 90, 440, 28);
+            font.draw(batch, advice, width / 2 - 220, 109, 440, Align.center, false);
         }
         if (panel != Hud.Panel.NONE) {
             hudView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));

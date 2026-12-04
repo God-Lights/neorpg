@@ -32,6 +32,7 @@ public final class SelfTest {
         movement();
         rules();
         crafting();
+        digging();
         survival();
         layers();
         toolRoles();
@@ -61,7 +62,7 @@ public final class SelfTest {
     /** Holds the mouse on a tile for as long as the hardest block needs. */
     private static void mine(GameServer server, ClientView view, int x, int y, int z) {
         view.send(new ClientMessage.StartMining(x, y, z));
-        for (int i = 0; i <= Tile.MANA_CRYSTAL.hardnessTicks(); i++) {
+        for (int i = 0; i <= Tile.MANA_CRYSTAL.miningTicks(7); i++) {
             server.tick();
         }
         view.receive();
@@ -83,7 +84,7 @@ public final class SelfTest {
         view.send(new ClientMessage.PlaceTile(46, 46, 0));
         view.send(new ClientMessage.SelectSlot(0));
         ticks(server, view, 1);
-        int need = Tile.WALL.hardnessTicks();
+        int need = Tile.WALL.miningTicks(0);
         view.send(new ClientMessage.StartMining(46, 46, 0));
         ticks(server, view, need - 1);
         check(view.world().get(46, 46, 0) == Tile.WALL, "not broken early");
@@ -123,7 +124,7 @@ public final class SelfTest {
         ClientView digger = new ClientView(deep.connect());
         digger.send(new ClientMessage.Join("local"));
         digger.send(new ClientMessage.ChangeLayer(1, 0));
-        ticks(deep, digger, Tile.STONE.hardnessTicks() - 1);
+        ticks(deep, digger, Tile.STONE.miningTicks(1) - 1);
         check(digger.interpolated(1).z() == 0, "digging down takes time");
         ticks(deep, digger, 1);
         check(digger.interpolated(1).z() == 1, "dug down");
@@ -190,6 +191,24 @@ public final class SelfTest {
         w.set(6, 6, 0, Tile.IRON_ORE);
         check(Actions.breakTile(w, full, List.of(full), 6, 6, 0, Tool.PICKAXE).isEmpty()
                 && w.get(6, 6, 0) == Tile.IRON_ORE, "a full inventory keeps the ore in the ground");
+    }
+
+    private static void digging() {
+        check(Tile.DIRT.miningTicks(0) * 4 < Tile.STONE.miningTicks(1)
+                && Tile.STONE.miningTicks(1) * 2 < Tile.IRON_ORE.miningTicks(1)
+                && Tile.IRON_ORE.miningTicks(2) < Tile.MANA_CRYSTAL.miningTicks(2), "blocks differ clearly");
+        check(Tile.STONE.miningTicks(7) > Tile.STONE.miningTicks(1) && Tile.WALL.miningTicks(7) == Tile.WALL.miningTicks(0),
+                "deep rock is harder, built blocks are not");
+        World w = new World(16, 16, 1);
+        w.set(7, 5, 0, Tile.WATER);
+        Player p = new Player(5.5f, 5.5f, 0);
+        check(Actions.breakTile(w, p, List.of(p), 7, 5, 0, Tool.SHOVEL).isEmpty() && w.get(7, 5, 0) == Tile.WATER,
+                "water cannot be mined");
+        p.thirst = 5;
+        Survival.sip(p, 0.9f);
+        check(p.thirst == 8 && p.health == 20, "a sip");
+        Survival.sip(p, 0.1f);
+        check(p.health == 17, "a bad sip");
     }
 
     private static void survival() {
@@ -607,7 +626,7 @@ public final class SelfTest {
         view.send(new ClientMessage.InputDir(0, 0));
         view.send(new ClientMessage.SelectSlot(0));
         view.send(new ClientMessage.ChangeLayer(1, 0));
-        ticks(server, view, Tile.MANA_CRYSTAL.hardnessTicks() + 1);
+        ticks(server, view, Tile.MANA_CRYSTAL.miningTicks(7) + 1);
         check(view.chest() == null, "leaving the layer closes the chest");
         check(view.interpolated(0).z() == 1, "client sees new layer");
         view.send(new ClientMessage.Leave());

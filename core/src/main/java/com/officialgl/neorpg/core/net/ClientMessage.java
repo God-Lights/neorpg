@@ -54,6 +54,10 @@ public sealed interface ClientMessage {
     record FillBottle(int x, int y, int z) implements ClientMessage {
     }
 
+    /** Drink straight from a water tile. */
+    record DrinkWater(int x, int y, int z) implements ClientMessage {
+    }
+
     record Craft(String recipeId) implements ClientMessage {
     }
 

@@ -56,19 +56,27 @@ public enum Tile {
     /** Seconds of holding the right tool to break this. Behaviour packs will override it. */
     public float hardness() {
         return switch (this) {
-            case MUSHROOM, WHEAT -> 0.3f;
-            case GRASS, DIRT, WATER -> 0.5f;
-            case PLANKS, LADDER -> 0.8f;
-            case COBBLE, WALL, STONE_BRICK, RUNE, STONE -> 1.2f;
-            case TREE, WORKBENCH, CHEST, CAMPFIRE, LEAF_PURIFIER -> 1.5f;
-            case METAL, GEAR_BLOCK, COAL_ORE, COPPER_ORE, ADVANCED_PURIFIER -> 1.8f;
-            case IRON_ORE -> 2.2f;
-            case MANA_CRYSTAL -> 3.0f;
+            case MUSHROOM, WHEAT -> 0.2f;
+            case GRASS, DIRT, WATER -> 0.35f;
+            case LADDER -> 0.6f;
+            case PLANKS -> 1.0f;
+            case WORKBENCH, CHEST, CAMPFIRE, LEAF_PURIFIER -> 1.4f;
+            case COBBLE -> 1.5f;
+            case STONE, RUNE -> 1.8f;
+            case WALL, TREE -> 2.2f;
+            case STONE_BRICK -> 2.6f;
+            case COAL_ORE -> 2.8f;
+            case GEAR_BLOCK, ADVANCED_PURIFIER -> 3.0f;
+            case METAL, COPPER_ORE -> 3.5f;
+            case IRON_ORE -> 4.5f;
+            case MANA_CRYSTAL -> 6.5f;
         };
     }
 
-    public int hardnessTicks() {
-        return Math.round(hardness() / Simulation.TICK);
+    /** Natural rock is packed harder the deeper it lies: 8% more per layer below the first. */
+    public int miningTicks(int z) {
+        float depth = this == STONE || isOre() ? 1 + 0.08f * Math.max(0, z - 1) : 1;
+        return Math.round(hardness() * depth / Simulation.TICK);
     }
 
     /** Furniture that cannot be dug through from another layer. */
