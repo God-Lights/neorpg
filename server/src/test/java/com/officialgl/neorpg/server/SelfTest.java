@@ -17,6 +17,8 @@ import com.officialgl.neorpg.core.Tool;
 import com.officialgl.neorpg.core.Rules;
 import com.officialgl.neorpg.core.Survival;
 import com.officialgl.neorpg.core.World;
+import com.officialgl.neorpg.core.packs.Json;
+import com.officialgl.neorpg.core.packs.Manifest;
 import com.officialgl.neorpg.core.net.ClientMessage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,6 +50,9 @@ public final class SelfTest {
             thirstAndDeath(home);
             creatures(home);
             ground(home);
+            generationUnchanged();
+            fourthSave(home);
+            packFinding(home.resolve("packhome"));
             lobbyWorlds(home.resolve("lobby"));
             pausing(home);
             springs(home);
@@ -649,6 +654,103 @@ public final class SelfTest {
         check(view.inventory().count(Item.DIRTY_WATER) == 2 && view.world().get(7, 5, 2) == Tile.WATER,
                 "a spring never runs dry");
         server.close();
+    }
+
+    /** Recorded before M2: the same seed must keep giving the same map. */
+    private static void generationUnchanged() throws Exception {
+        String[][] known = {{"1", "ef397fd3b975ef80"}, {"6", "86ca014b7993b0d3"}, {"99", "1b851c1dcbbcbf36"},
+                {"123456789012", "694942ebbd428abd"}};
+        for (String[] entry : known) {
+            World w = World.generate(96, 96, 8, Long.parseLong(entry[0]));
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            for (int z = 0; z < 8; z++) {
+                for (int y = 0; y < 96; y++) {
+                    for (int x = 0; x < 96; x++) {
+                        digest.update((w.get(x, y, z).id + ";").getBytes());
+                    }
+                }
+            }
+            check(java.util.HexFormat.of().formatHex(digest.digest()).startsWith(entry[1]), "map of seed " + entry[0]);
+        }
+    }
+
+    private static void fourthSave(Path home) throws IOException {
+        Path file = home.resolve("worlds/fourth/world.dat");
+        Files.createDirectories(file.getParent());
+        try (var in = SelfTest.class.getResourceAsStream("/world-v4.dat")) {
+            Files.copy(in, file);
+        }
+        try (WorldStore store = WorldStore.open(home, "fourth")) {
+            WorldStore.Data data = store.loadOrCreate(1);
+            Player p = data.players().get("local");
+            check(data.world().get(5, 2, 0) == Tile.ADVANCED_PURIFIER && data.world().get(4, 4, 1) == Tile.WATER
+                    && p.health == 11 && p.thirst == 15 && p.inventory.count(Item.SLIME_GEL) == 5
+                    && data.chests().get(new Pos(3, 3, 0)).count(Item.BONE) == 4
+                    && data.ground().get(0).count == 9 && data.ground().get(0).age == 100, "version 4 loads");
+        }
+    }
+
+    private static void pack(Path home, String type, String folder, String manifest) throws IOException {
+        Path root = home.resolve(type).resolve(folder);
+        Files.createDirectories(root.resolve("textures/tiles"));
+        Files.writeString(root.resolve("manifest.json"), manifest);
+    }
+
+    private static String manifest(String id, String type, String dependencies) {
+        return "{\"id\": \"" + id + "\", \"api_version\": 1, \"type\": \"" + type + "\", \"dependencies\": ["
+                + dependencies + "]}";
+    }
+
+    private static void packFinding(Path home) throws IOException {
+        Object parsed = Json.parse("{\"a\": [1, -2.5, true, null, \"x\\u0041\\n\"], \"b\": {}}");
+        check(parsed.toString().equals("{a=[1.0, -2.5, true, null, xA\n], b={}}"), "json: " + parsed);
+        for (String bad : new String[] {"{", "{\"a\":1,}", "[1] 2", "{'a':1}", "01", "\"abc", "{\"a\":1,\"a\":2}",
+                "[".repeat(100)}) {
+            try {
+                Json.parse(bad);
+                check(false, "should refuse " + bad);
+            } catch (IllegalArgumentException e) {
+                check(e.getMessage().startsWith("line "), "error names a line");
+            }
+        }
+        pack(home, "resource_packs", "a", manifest("alpha", "resource", ""));
+        pack(home, "resource_packs", "b", manifest("beta", "resource", "\"alpha\""));
+        pack(home, "resource_packs", "twin", manifest("alpha", "resource", ""));
+        pack(home, "resource_packs", "broken", "{ nope");
+        pack(home, "resource_packs", "future", "{\"id\":\"f\",\"api_version\":9,\"type\":\"resource\"}");
+        pack(home, "resource_packs", "astray", manifest("astray", "mod", ""));
+        pack(home, "resource_packs", "lonely", manifest("lonely", "resource", "\"nobody\""));
+        pack(home, "resource_packs", "c1", manifest("c1", "resource", "\"c2\""));
+        pack(home, "resource_packs", "c2", manifest("c2", "resource", "\"c1\""));
+        PackCatalog catalog = new PackCatalog(home);
+        PackCatalog.Result found = catalog.find(Manifest.Type.RESOURCE);
+        check(found.packs().stream().map(PackCatalog.Pack::id).toList().equals(List.of("alpha", "beta", "c1", "c2", "lonely"))
+                && found.problems().size() == 4, "found " + found.problems());
+        PackCatalog.Result ordered = PackCatalog.order(found.packs(), List.of("beta", "lonely", "c1", "c2", "alpha", "gone"));
+        check(ordered.packs().stream().map(PackCatalog.Pack::id).toList().equals(List.of("alpha", "beta")),
+                "dependencies load first");
+        check(ordered.problems().stream().anyMatch(m -> m.contains("circle"))
+                && ordered.problems().stream().anyMatch(m -> m.contains("nobody"))
+                && ordered.problems().stream().anyMatch(m -> m.contains("gone")), "problems " + ordered.problems());
+
+        Path core = Path.of("../packs/core");
+        Files.writeString(home.resolve("resource_packs/a/textures/tiles/grass.png"), "a");
+        Files.writeString(home.resolve("resource_packs/b/textures/tiles/grass.png"), "b");
+        ResourceStack stack = ResourceStack.of(core, catalog, List.of(), List.of("alpha", "beta"));
+        check(stack.find("textures/tiles/grass.png").toString().contains("/b/"), "later pack wins");
+        check(stack.find("textures/tiles/dirt.png").startsWith(core), "core fills the rest");
+        check(stack.find("textures/tiles/none.png") == null, "missing");
+        check(stack.problems().stream().anyMatch(m -> m.contains("\"beta\" replaces \"alpha\"")), "conflict reported");
+        Files.writeString(home.resolve("resource_packs/a/skins.properties"), "skins=robot\nrobot.front=1,2,front\n");
+        var skins = ResourceStack.of(core, catalog, List.of(), List.of("alpha")).merged("skins.properties", "skins");
+        check(skins.getProperty("skins").equals("explorer,knight,mage,ranger,robot")
+                && skins.getProperty("robot.front") != null, "skin lists join: " + skins.getProperty("skins"));
+        Config config = new Config(home);
+        config.setResourcePacks(List.of("alpha", "beta"));
+        check(config.resourcePacks().equals(List.of("alpha", "beta")), "choice remembered");
+        // The example pack in the repository must stay valid.
+        PackCatalog.Result examples = new PackCatalog(Path.of("../examples")).find(Manifest.Type.RESOURCE);
+        check(examples.problems().isEmpty() && examples.packs().size() == 1, "example resource pack " + examples.problems());
     }
 
     private static void shaking(Path home) throws IOException {

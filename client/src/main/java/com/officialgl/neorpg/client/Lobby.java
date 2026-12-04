@@ -15,9 +15,13 @@ import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import com.officialgl.neorpg.core.Tile;
+import com.officialgl.neorpg.core.packs.Manifest;
+import com.officialgl.neorpg.server.Config;
+import com.officialgl.neorpg.server.PackCatalog;
 import com.officialgl.neorpg.server.WorldCatalog;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 
@@ -27,7 +31,7 @@ final class Lobby extends ScreenAdapter {
 
     private final NeoRpgApp app;
     private final Stage stage;
-    private final Ui ui;
+    private Ui ui;
     private static final long DOUBLE_CLICK_MILLIS = 400;
 
     private WorldCatalog.Entry chosen;
@@ -77,6 +81,7 @@ final class Lobby extends ScreenAdapter {
     }
 
     private Table page(String heading) {
+        ui = app.ui; // reloading packs replaces it
         stage.clear();
         Table table = new Table();
         table.setFillParent(true);
@@ -112,6 +117,7 @@ final class Lobby extends ScreenAdapter {
             showWorlds();
         })).size(320, 48).padBottom(10).row();
         table.add(button("Multiplayer", this::showMultiplayer)).size(320, 48).padBottom(10).row();
+        table.add(button("Resource Packs", this::showResourcePacks)).size(320, 48).padBottom(10).row();
         table.add(button("Quit", () -> Gdx.app.exit())).size(320, 48).row();
         note(table);
     }
@@ -265,6 +271,78 @@ final class Lobby extends ScreenAdapter {
         join.setDisabled(true);
         table.add(join).size(320, 46).padBottom(8).row();
         table.add(button("Back", this::showTitle)).size(320, 46).row();
+    }
+
+    void showResourcePacks() {
+        ui = app.ui;
+        Config config = new Config(app.catalog.home());
+        PackCatalog.Result found = new PackCatalog(app.catalog.home()).find(Manifest.Type.RESOURCE);
+        List<String> enabled = new ArrayList<>(config.resourcePacks());
+        enabled.removeIf(id -> found.packs().stream().noneMatch(pack -> pack.id().equals(id)));
+        Table table = page("Resource Packs");
+        Table rows = new Table();
+        rows.top();
+        rows.add(new Label("Higher in the list wins.", ui.faint)).colspan(4).padBottom(8).row();
+        // Enabled packs, highest priority first, then the rest.
+        for (int i = enabled.size() - 1; i >= 0; i--) {
+            String id = enabled.get(i);
+            int index = i;
+            PackCatalog.Pack pack = found.packs().stream().filter(p -> p.id().equals(id)).findFirst().orElseThrow();
+            rows.add(new Label("[on]  " + pack.manifest().name() + "  " + pack.manifest().version(), ui.text))
+                    .width(330).left();
+            rows.add(button("Up", () -> {
+                if (index + 1 < enabled.size()) {
+                    java.util.Collections.swap(enabled, index, index + 1);
+                    apply(config, enabled);
+                }
+            })).size(70, 34).pad(3);
+            rows.add(button("Down", () -> {
+                if (index > 0) {
+                    java.util.Collections.swap(enabled, index, index - 1);
+                    apply(config, enabled);
+                }
+            })).size(70, 34).pad(3);
+            rows.add(button("Disable", () -> {
+                enabled.remove(id);
+                apply(config, enabled);
+            })).size(100, 34).pad(3).row();
+        }
+        for (PackCatalog.Pack pack : found.packs()) {
+            if (!enabled.contains(pack.id())) {
+                rows.add(new Label("[off] " + pack.manifest().name() + "  " + pack.manifest().version(), ui.faint))
+                        .width(330).left();
+                rows.add().colspan(2);
+                rows.add(button("Enable", () -> {
+                    enabled.add(pack.id());
+                    apply(config, enabled);
+                })).size(100, 34).pad(3).row();
+            }
+        }
+        if (found.packs().isEmpty()) {
+            rows.add(new Label("Put packs in the resource_packs folder.", ui.text)).colspan(4).pad(20).row();
+        }
+        ScrollPane scroll = new ScrollPane(rows, ui.scroll);
+        table.add(scroll).size(640, 260).row();
+        List<String> problems = app.art.problems();
+        for (String problem : problems.subList(0, Math.min(5, problems.size()))) {
+            Label label = new Label(problem, ui.warning);
+            label.setEllipsis(true);
+            table.add(label).width(640).row();
+        }
+        table.add(button("Back", this::showTitle)).size(320, 44).padTop(12).row();
+        note(table);
+        stage.setScrollFocus(scroll);
+    }
+
+    private void apply(Config config, List<String> enabled) {
+        try {
+            config.setResourcePacks(enabled);
+            message = "";
+        } catch (IOException e) {
+            message = "Could not save the choice: " + e.getMessage();
+        }
+        app.reloadArt();
+        showResourcePacks();
     }
 
     /** Shows a message on the world list, for problems met while playing. */

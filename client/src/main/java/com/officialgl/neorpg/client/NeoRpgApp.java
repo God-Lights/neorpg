@@ -4,11 +4,16 @@ import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.officialgl.neorpg.server.Config;
 import com.officialgl.neorpg.server.GameServer;
+import com.officialgl.neorpg.server.PackCatalog;
+import com.officialgl.neorpg.server.ResourceStack;
 import com.officialgl.neorpg.server.WorldCatalog;
 import com.officialgl.neorpg.server.WorldStore;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Owns what every screen shares and moves between the lobby and a world. */
@@ -43,7 +48,7 @@ final class NeoRpgApp extends Game {
         font = new BitmapFont();
         big = new BitmapFont();
         big.getData().setScale(2.6f);
-        art = new Art();
+        art = loadArt();
         ui = new Ui(art.white, font, big);
         lobby = new Lobby(this);
         if (startIn != null) {
@@ -52,6 +57,21 @@ final class NeoRpgApp extends Game {
             setScreen(lobby);
             lobby.showTitle();
         }
+    }
+
+    private Art loadArt() {
+        Path home = catalog.home();
+        // The built-in pack ships with the game; other packs live in the game home.
+        return new Art(ResourceStack.of(Path.of("packs/core").toAbsolutePath(), new PackCatalog(home), List.of(),
+                new Config(home).resourcePacks()));
+    }
+
+    /** Applies a changed pack selection. Only from the lobby; the new set is loaded before the old goes. */
+    void reloadArt() {
+        Art fresh = loadArt();
+        art.dispose();
+        art = fresh;
+        ui = new Ui(art.white, font, big);
     }
 
     /** Opens a world and switches to it once this frame is over. @return a problem, or null */

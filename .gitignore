@@ -2,3 +2,8 @@ build/
 .gradle/
 *.class
 worlds/
+# Packs people drop in are theirs: never publish them. Examples live in examples/.
+/resource_packs/
+/behavior_packs/
+/mods/
+/config/

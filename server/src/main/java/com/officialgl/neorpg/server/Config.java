@@ -1,0 +1,33 @@
+package com.officialgl.neorpg.server;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+/** Settings that apply to every world, kept in config/ in the game folder. */
+public final class Config {
+    private final Path file;
+
+    public Config(Path home) {
+        this.file = home.resolve("config/resource_packs.txt");
+    }
+
+    /** Enabled resource pack ids, lowest priority first. */
+    public List<String> resourcePacks() {
+        try {
+            return Files.exists(file)
+                    ? Files.readAllLines(file, StandardCharsets.UTF_8).stream().map(String::strip)
+                            .filter(line -> !line.isEmpty() && !line.startsWith("#")).distinct().toList()
+                    : List.of();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    public void setResourcePacks(List<String> ids) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.write(file, ids, StandardCharsets.UTF_8);
+    }
+}
