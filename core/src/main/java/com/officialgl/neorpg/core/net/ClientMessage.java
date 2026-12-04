@@ -43,6 +43,14 @@ public sealed interface ClientMessage {
     record QuickMove(int from, int slot) implements ClientMessage {
     }
 
+    /** Eat or drink what is in the selected slot. */
+    record Consume() implements ClientMessage {
+    }
+
+    /** Scoop water into the empty bottle in the selected slot. */
+    record FillBottle(int x, int y, int z) implements ClientMessage {
+    }
+
     record Craft(String recipeId) implements ClientMessage {
     }
 

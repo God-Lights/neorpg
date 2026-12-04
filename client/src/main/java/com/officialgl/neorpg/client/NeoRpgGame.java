@@ -65,6 +65,10 @@ final class NeoRpgGame extends ApplicationAdapter {
     private float resendTime;
     private boolean serverMining;
     private float digTime;
+    private int seenNotices;
+    private float noticeTime;
+    private int lastHealth = 20;
+    private float hurtTime;
     private int digFrom = -1;
     private int sentSlot = -1;
     /** Why the thing under the mouse cannot be mined right now. */
@@ -130,6 +134,7 @@ final class NeoRpgGame extends ApplicationAdapter {
         } else if (Gdx.input.isKeyJustPressed(Keys.E)) {
             if (panel == Hud.Panel.NONE) {
                 panel = Hud.Panel.INVENTORY;
+                hud.showStation(null);
             } else {
                 closePanel();
             }
@@ -271,15 +276,23 @@ final class NeoRpgGame extends ApplicationAdapter {
             }
         }
 
-        // Right click on furniture uses it.
-        if (inReach && target.isStation() && Gdx.input.isButtonJustPressed(Buttons.RIGHT)) {
-            if (target == Tile.CHEST) {
-                openChest(tx, ty, z);
-            } else {
-                panel = Hud.Panel.INVENTORY;
+        // Right click: use furniture, fill a bottle, eat or drink; otherwise place.
+        if (Gdx.input.isButtonJustPressed(Buttons.RIGHT)) {
+            if (inReach && target.isStation()) {
+                if (target == Tile.CHEST) {
+                    openChest(tx, ty, z);
+                } else {
+                    panel = Hud.Panel.INVENTORY;
+                    hud.showStation(target);
+                }
+                stopMining();
+                return;
             }
-            stopMining();
-            return;
+            if (held == Item.BOTTLE && inReach && target == Tile.WATER) {
+                view.send(new ClientMessage.FillBottle(tx, ty, z));
+            } else if (held != null && held.food() != null) {
+                view.send(new ClientMessage.Consume());
+            }
         }
         mineAt(new Pos(tx, ty, z), breaking && canBreak && digFrom < 0, target);
 
@@ -418,16 +431,32 @@ final class NeoRpgGame extends ApplicationAdapter {
         font.draw(batch, "NEORPG   depth: " + depth + "   skin: " + art.skins.get(skin).name()
                 + "   holding: " + (held == null ? "nothing" : Hud.name(held))
                 + "   FPS " + Gdx.graphics.getFramesPerSecond(), 12, top);
-        font.draw(batch, "[WASD] move  [Shift] dig down  [Space] climb up  [LMB] mine  [RMB] place/use  "
+        font.draw(batch, "[WASD] move  [Shift] dig down  [Space] climb up  [LMB] mine  [RMB] place/use/eat  "
                 + "[E] inventory  [C] skin  [Esc] quit", 12, top - 22);
-        if (!view.notice().isEmpty()) {
+        float delta = Gdx.graphics.getDeltaTime();
+        if (view.noticeCount() != seenNotices) {
+            seenNotices = view.noticeCount();
+            noticeTime = 5;
+        }
+        noticeTime -= delta;
+        if (noticeTime > 0) {
             font.draw(batch, view.notice(), 12, top - 62);
         }
+        // Flash red when health drops.
+        int health = view.stats().health();
+        hurtTime = health < lastHealth ? 0.35f : hurtTime - delta;
+        lastHealth = health;
+        if (hurtTime > 0) {
+            batch.setColor(0.8f, 0.05f, 0.05f, hurtTime * 0.6f);
+            batch.draw(art.white, 0, 0, width, height);
+            batch.setColor(Color.WHITE);
+        }
+        hud.stats(view.stats(), width);
         hud.hotbar(view.inventory(), slot, width);
         String advice = layerHintTime > 0 ? layerHint : hint;
         if (!advice.isEmpty()) {
-            hud.box(width / 2 - 150, 70, 300, 28);
-            font.draw(batch, advice, width / 2 - 150, 89, 300, Align.center, false);
+            hud.box(width / 2 - 170, 90, 340, 28);
+            font.draw(batch, advice, width / 2 - 170, 109, 340, Align.center, false);
         }
         if (panel != Hud.Panel.NONE) {
             hudView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));

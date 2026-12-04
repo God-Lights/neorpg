@@ -41,7 +41,7 @@ final class WorldRenderer {
                 } else {
                     batch.draw(art.ground(floorUnder(tile, z), x, y, z), x, y, 1, 1);
                     if (tile.walkable) {
-                        object(batch, tile, x, y);
+                        object(batch, tile, x, y); // flat enough to stand on
                     }
                 }
             }

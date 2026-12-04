@@ -23,6 +23,9 @@ public sealed interface ServerMessage {
     record ChestState(int x, int y, int z, List<String> ids, List<Integer> counts) implements ServerMessage {
     }
 
+    record Stats(int health, int hunger, int thirst) implements ServerMessage {
+    }
+
     record ChestClosed() implements ServerMessage {
     }
 

@@ -13,6 +13,8 @@ public final class ClientView {
     private World world;
     private double renderTick;
     private String notice = "";
+    private int noticeCount;
+    private ServerMessage.Stats stats = new ServerMessage.Stats(20, 20, 20);
     private Inventory inventory = new Inventory(Inventory.PLAYER_SLOTS);
     private Inventory chest;
     private Pos chestPos;
@@ -60,7 +62,11 @@ public final class ClientView {
                     chest = null;
                     chestPos = null;
                 }
-                case ServerMessage.Notice text -> notice = text.text();
+                case ServerMessage.Notice text -> {
+                    notice = text.text();
+                    noticeCount++;
+                }
+                case ServerMessage.Stats update -> stats = update;
             }
         }
     }
@@ -88,6 +94,15 @@ public final class ClientView {
 
     public String notice() {
         return notice;
+    }
+
+    /** Goes up with every notice, so the same text can be shown again. */
+    public int noticeCount() {
+        return noticeCount;
+    }
+
+    public ServerMessage.Stats stats() {
+        return stats;
     }
 
     /**

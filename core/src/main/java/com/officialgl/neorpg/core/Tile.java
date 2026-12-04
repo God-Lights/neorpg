@@ -21,6 +21,10 @@ public enum Tile {
     MUSHROOM("core:mushroom", true, false),
     WORKBENCH("core:workbench", false, true),
     CHEST("core:chest", false, true),
+    WHEAT("core:wheat", true, false),
+    CAMPFIRE("core:campfire", false, true),
+    LEAF_PURIFIER("core:leaf_purifier", false, true),
+    ADVANCED_PURIFIER("core:advanced_purifier", false, true),
     LADDER("core:ladder", true, false);
 
     public final String id;
@@ -42,22 +46,22 @@ public enum Tile {
     public Tool minedWith() {
         return switch (this) {
             case GRASS, DIRT, WATER -> Tool.SHOVEL;
-            case TREE, PLANKS, LADDER, WORKBENCH, CHEST -> Tool.AXE;
-            case MUSHROOM -> null;
+            case TREE, PLANKS, LADDER, WORKBENCH, CHEST, CAMPFIRE, LEAF_PURIFIER -> Tool.AXE;
+            case MUSHROOM, WHEAT -> null;
             case COBBLE, WALL, STONE_BRICK, METAL, RUNE, GEAR_BLOCK, STONE,
-                    COAL_ORE, COPPER_ORE, IRON_ORE, MANA_CRYSTAL -> Tool.PICKAXE;
+                    COAL_ORE, COPPER_ORE, IRON_ORE, MANA_CRYSTAL, ADVANCED_PURIFIER -> Tool.PICKAXE;
         };
     }
 
     /** Seconds of holding the right tool to break this. Behaviour packs will override it. */
     public float hardness() {
         return switch (this) {
-            case MUSHROOM -> 0.3f;
+            case MUSHROOM, WHEAT -> 0.3f;
             case GRASS, DIRT, WATER -> 0.5f;
             case PLANKS, LADDER -> 0.8f;
             case COBBLE, WALL, STONE_BRICK, RUNE, STONE -> 1.2f;
-            case TREE, WORKBENCH, CHEST -> 1.5f;
-            case METAL, GEAR_BLOCK, COAL_ORE, COPPER_ORE -> 1.8f;
+            case TREE, WORKBENCH, CHEST, CAMPFIRE, LEAF_PURIFIER -> 1.5f;
+            case METAL, GEAR_BLOCK, COAL_ORE, COPPER_ORE, ADVANCED_PURIFIER -> 1.8f;
             case IRON_ORE -> 2.2f;
             case MANA_CRYSTAL -> 3.0f;
         };
@@ -69,7 +73,8 @@ public enum Tile {
 
     /** Furniture that cannot be dug through from another layer. */
     public boolean isStation() {
-        return this == WORKBENCH || this == CHEST;
+        return this == WORKBENCH || this == CHEST || this == CAMPFIRE || this == LEAF_PURIFIER
+                || this == ADVANCED_PURIFIER;
     }
 
     public boolean isOre() {

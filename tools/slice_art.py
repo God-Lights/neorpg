@@ -303,7 +303,7 @@ def build_tiles():
     thing("mushroom", cut((1570, 1560, 1695, 1692)), 36, 36)
     thing("workbench", cut((1160, 1185, 1512, 1508)), 48, 46)
     thing("chest", cut((55, 1645, 228, 1828)), 46, 44)
-    # Not used yet.
+    # Becomes the advanced purifier below.
     thing("mana_furnace", cut((1540, 1168, 1880, 1518)), 64, 68)
 
     # A cut log for the wood item, in the sheet's browns.
@@ -449,6 +449,118 @@ def build_effects():
     strip.resize((TILE * 5, TILE), Image.NEAREST).save(OUT / "effects/crack.png")
 
 
+def build_survival():
+    """Placeholder food, drink and station art in the sheet's colours, until a sheet exists."""
+    def canvas():
+        image = Image.new("RGBA", (16, 16))
+        return image, ImageDraw.Draw(image)
+
+    def save(name, image, size=32, folder="items"):
+        image.resize((size, size), Image.NEAREST).save(OUT / folder / f"{name}.png")
+
+    o = OUTLINE
+    leaf, leaf_light = (62, 120, 56, 255), (104, 168, 74, 255)
+    wood, wood_light = (122, 78, 44, 255), (170, 118, 68, 255)
+    gold, gold_dark = (232, 190, 90, 255), (176, 128, 52, 255)
+
+    im, d = canvas()
+    for x, y in ((1, 6), (6, 2), (8, 8)):
+        d.ellipse((x, y, x + 7, y + 6), fill=leaf, outline=o)
+        d.line((x + 2, y + 4, x + 5, y + 2), fill=leaf_light)
+    save("leaves", im)
+
+    im, d = canvas()
+    for x in (4, 8, 12):
+        d.line((x, 15, x - 1, 6), fill=gold_dark)
+        d.ellipse((x - 3, 1, x + 1, 8), fill=gold, outline=o)
+    d.line((2, 12, 13, 12), fill=wood)
+    save("wheat", im)
+
+    im, d = canvas()
+    d.ellipse((2, 4, 13, 15), fill=(200, 52, 52, 255), outline=o)
+    d.line((8, 4, 9, 1), fill=wood)
+    d.ellipse((9, 1, 13, 4), fill=leaf_light)
+    d.point((5, 7), fill=(255, 170, 160, 255))
+    save("apple", im)
+
+    im, d = canvas()
+    d.ellipse((1, 4, 14, 13), fill=(196, 132, 66, 255), outline=o)
+    for x in (4, 7, 10):
+        d.line((x, 6, x + 2, 9), fill=(240, 200, 130, 255))
+    save("bread", im)
+
+    for name, flesh, edge in (("raw_meat", (214, 86, 96, 255), (245, 200, 190, 255)),
+                              ("cooked_meat", (140, 82, 48, 255), (196, 132, 76, 255))):
+        im, d = canvas()
+        d.ellipse((2, 2, 12, 11), fill=flesh, outline=o)
+        d.arc((4, 4, 10, 9), 180, 300, fill=edge)
+        d.line((10, 10, 13, 13), fill=(236, 228, 208, 255), width=2)
+        d.ellipse((12, 12, 15, 15), fill=(236, 228, 208, 255), outline=o)
+        save(name, im)
+
+    for name, liquid in (("bottle", None), ("dirty_water", (126, 118, 70, 255)),
+                         ("clean_water", (60, 150, 222, 255)), ("pure_water", (88, 236, 240, 255)),
+                         ("broth", (206, 140, 70, 255))):
+        im, d = canvas()
+        d.rectangle((6, 1, 9, 5), fill=(150, 170, 184, 255), outline=o)
+        d.rectangle((6, 0, 9, 2), fill=wood_light, outline=o)
+        d.ellipse((3, 4, 12, 15), fill=(188, 214, 224, 120), outline=o)
+        if liquid:
+            d.chord((4, 5, 11, 14), 0, 180, fill=liquid)
+            d.rectangle((5, 8, 10, 10), fill=liquid)
+        d.line((5, 7, 5, 10), fill=(240, 250, 255, 255))
+        save(name, im)
+
+    im, d = canvas()
+    d.polygon([(3, 2), (6, 4), (10, 4), (13, 2), (12, 7), (14, 13), (10, 12), (8, 14), (6, 12),
+               (2, 13), (4, 7)], fill=(158, 108, 66, 255), outline=o)
+    d.line((8, 6, 8, 11), fill=(190, 140, 94, 255))
+    save("hide", im)
+
+    im, d = canvas()
+    d.ellipse((2, 5, 13, 14), fill=(104, 208, 96, 255), outline=o)
+    d.ellipse((5, 2, 10, 8), fill=(104, 208, 96, 255))
+    d.point((5, 8), fill=(220, 255, 214, 255))
+    save("slime_gel", im)
+
+    im, d = canvas()
+    d.line((4, 12, 11, 5), fill=o, width=4)
+    for x, y in ((1, 11), (3, 13), (10, 1), (12, 3)):
+        d.ellipse((x - 1, y - 1, x + 3, y + 3), fill=(232, 226, 206, 255), outline=o)
+    d.line((4, 12, 11, 5), fill=(232, 226, 206, 255), width=2)
+    save("bone", im)
+
+    # stations and the wheat plant, drawn on a tile
+    im, d = canvas()
+    for x in (2, 5, 8, 11, 13):
+        d.line((x, 15, x, 6 + x % 3), fill=gold_dark)
+        d.rectangle((x - 1, 3 + x % 3, x, 7 + x % 3), fill=gold)
+    im.resize((48, 48), Image.NEAREST).save(OUT / "objects/wheat.png")
+
+    im, d = canvas()
+    for x, y in ((1, 11), (5, 13), (10, 13), (13, 11)):
+        d.ellipse((x - 1, y - 1, x + 3, y + 2), fill=(120, 118, 128, 255), outline=o)
+    d.line((3, 13, 12, 9), fill=wood, width=2)
+    d.line((3, 9, 12, 13), fill=wood_light, width=2)
+    d.polygon([(8, 1), (12, 8), (9, 11), (5, 10), (4, 7), (6, 5), (6, 8)], fill=(240, 120, 40, 255), outline=o)
+    d.polygon([(8, 5), (10, 8), (8, 10), (6, 8)], fill=(255, 220, 90, 255))
+    im.resize((48, 48), Image.NEAREST).save(OUT / "objects/campfire.png")
+
+    im, d = canvas()
+    d.rectangle((3, 8, 12, 15), fill=wood, outline=o)
+    d.line((3, 11, 12, 11), fill=gold_dark)
+    d.polygon([(2, 3), (13, 3), (10, 8), (5, 8)], fill=leaf, outline=o)
+    for x in (4, 7, 10):
+        d.line((x, 4, x + 2, 6), fill=leaf_light)
+    d.rectangle((6, 12, 9, 14), fill=(60, 150, 222, 255))
+    im.resize((48, 48), Image.NEAREST).save(OUT / "objects/leaf_purifier.png")
+
+    # The sheet's mana furnace serves as the advanced purifier.
+    furnace = Image.open(OUT / "objects/mana_furnace.png")
+    furnace.resize((48, 51), Image.NEAREST).save(OUT / "objects/advanced_purifier.png")
+    (OUT / "objects/mana_furnace.png").unlink()
+
+
 def tile_preview(path):
     names = sorted(p.stem for p in (OUT / "tiles").glob("*.png"))
     objects = sorted(p.stem for p in (OUT / "objects").glob("*.png"))
@@ -497,6 +609,7 @@ if __name__ == "__main__":
     build_skins()
     build_tiles()
     build_tools()
+    build_survival()
     build_effects()
     if len(sys.argv) > 1:
         contact_sheet(sys.argv[1] + "/skins.png")

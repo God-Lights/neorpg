@@ -21,8 +21,7 @@ public final class Actions {
         if (!Rules.canBreak(world, actor, players, x, y, z, held)) {
             return List.of();
         }
-        Item.Stack drop = Item.dropOf(world.get(x, y, z));
-        if (drop != null && !actor.inventory.add(drop.item(), drop.count())) {
+        if (!give(actor.inventory, Item.dropsOf(world.get(x, y, z)))) {
             return List.of();
         }
         return List.of(apply(world, x, y, z, Rules.floorAfterBreaking(world, x, y, z)));
@@ -70,11 +69,22 @@ public final class Actions {
             return true;
         }
         // Solid blocks were already checked against the tool; laid floors always come back.
-        if (replaced == Tile.MUSHROOM && !Rules.suits(replaced, held)) {
+        if ((replaced == Tile.MUSHROOM || replaced == Tile.WHEAT) && !Rules.suits(replaced, held)) {
             return true;
         }
-        Item.Stack drop = Item.dropOf(replaced);
-        return drop == null || into.add(drop.item(), drop.count());
+        return give(into, Item.dropsOf(replaced));
+    }
+
+    /** Adds every stack, or none of them. */
+    public static boolean give(Inventory inventory, List<Item.Stack> stacks) {
+        Inventory result = inventory.copy();
+        for (Item.Stack stack : stacks) {
+            if (!result.add(stack.item(), stack.count())) {
+                return false;
+            }
+        }
+        inventory.copyFrom(result);
+        return true;
     }
 
     private static Change apply(World world, int x, int y, int z, Tile tile) {

@@ -9,6 +9,9 @@ public final class Player {
     private float y;
     private int z;
     public final Inventory inventory = new Inventory(Inventory.PLAYER_SLOTS);
+    public float health = Survival.MAX;
+    public float hunger = Survival.MAX;
+    public float thirst = Survival.MAX;
 
     public Player(float x, float y, int z) {
         this.x = x;
@@ -26,6 +29,16 @@ public final class Player {
 
     public int z() {
         return z;
+    }
+
+    /** Puts the player somewhere fresh with full bars, after dying. */
+    public void respawn(float newX, float newY, int newZ) {
+        x = newX;
+        y = newY;
+        z = newZ;
+        health = Survival.MAX;
+        hunger = Survival.MAX;
+        thirst = Survival.MAX;
     }
 
     void moveTo(float newX, float newY) {

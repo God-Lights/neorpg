@@ -1,5 +1,7 @@
 package com.officialgl.neorpg.core;
 
+import java.util.List;
+
 /** Anything that fits in an inventory slot. The id is what gets saved and sent. */
 public enum Item {
     PICKAXE("core:pickaxe", Tool.PICKAXE),
@@ -17,6 +19,23 @@ public enum Item {
     STONE("core:stone", Tile.STONE),
     WORKBENCH("core:workbench", Tile.WORKBENCH),
     CHEST("core:chest", Tile.CHEST),
+    CAMPFIRE("core:campfire", Tile.CAMPFIRE),
+    LEAF_PURIFIER("core:leaf_purifier", Tile.LEAF_PURIFIER),
+    ADVANCED_PURIFIER("core:advanced_purifier", Tile.ADVANCED_PURIFIER),
+    LEAVES("core:leaves"),
+    WHEAT("core:wheat"),
+    APPLE("core:apple"),
+    BREAD("core:bread"),
+    RAW_MEAT("core:raw_meat"),
+    COOKED_MEAT("core:cooked_meat"),
+    BROTH("core:broth"),
+    HIDE("core:hide"),
+    SLIME_GEL("core:slime_gel"),
+    BONE("core:bone"),
+    BOTTLE("core:bottle"),
+    DIRTY_WATER("core:dirty_water"),
+    CLEAN_WATER("core:clean_water"),
+    PURE_WATER("core:pure_water"),
     WOOD("core:wood"),
     COAL("core:coal"),
     COPPER_ORE("core:copper_ore"),
@@ -48,6 +67,31 @@ public enum Item {
         this.id = id;
         this.places = places;
         this.tool = tool;
+    }
+
+    /** What eating or drinking this does, or null if it is neither food nor drink. */
+    public Survival.Food food() {
+        return switch (this) {
+            case APPLE -> new Survival.Food(3, 1, 0, 0, 0, null);
+            case MUSHROOM -> new Survival.Food(2, 0, 0, 0, 0, null);
+            case BREAD -> new Survival.Food(7, 0, 0, 0, 0, null);
+            case RAW_MEAT -> new Survival.Food(3, 0, 0, 0.3f, 3, null);
+            case COOKED_MEAT -> new Survival.Food(8, 0, 0, 0, 0, null);
+            case BROTH -> new Survival.Food(4, 6, 0, 0, 0, BOTTLE);
+            case DIRTY_WATER -> new Survival.Food(0, 4, 0, 0.35f, 3, BOTTLE);
+            case CLEAN_WATER -> new Survival.Food(0, 8, 0, 0, 0, BOTTLE);
+            case PURE_WATER -> new Survival.Food(0, 12, 2, 0, 0, BOTTLE);
+            default -> null;
+        };
+    }
+
+    /** Everything mining a tile gives. */
+    public static List<Stack> dropsOf(Tile tile) {
+        Stack main = dropOf(tile);
+        if (tile == Tile.TREE) {
+            return List.of(main, new Stack(LEAVES, 2));
+        }
+        return main == null ? List.of() : List.of(main);
     }
 
     public int maxStack() {
@@ -87,6 +131,10 @@ public enum Item {
             case STONE -> new Stack(STONE, 1);
             case WORKBENCH -> new Stack(WORKBENCH, 1);
             case CHEST -> new Stack(CHEST, 1);
+            case WHEAT -> new Stack(WHEAT, 1);
+            case CAMPFIRE -> new Stack(CAMPFIRE, 1);
+            case LEAF_PURIFIER -> new Stack(LEAF_PURIFIER, 1);
+            case ADVANCED_PURIFIER -> new Stack(ADVANCED_PURIFIER, 1);
             case WATER, LADDER -> null;
         };
     }

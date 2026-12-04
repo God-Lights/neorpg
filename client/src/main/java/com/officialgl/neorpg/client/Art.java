@@ -43,7 +43,7 @@ final class Art implements Disposable {
     private final EnumMap<Tile, TextureRegion> objects = new EnumMap<>(Tile.class);
     final List<Skin> skins = new ArrayList<>();
     final List<ToolArt> tools = new ArrayList<>();
-    private final TextureRegion wood;
+    private final EnumMap<Item, TextureRegion> itemArt = new EnumMap<>(Item.class);
     final TextureRegion white;
     final TextureRegion[] cracks;
 
@@ -72,7 +72,12 @@ final class Art implements Disposable {
             tools.add(new ToolArt(name, toolView(textures, grips, name, "front"),
                     toolView(textures, grips, name, "side")));
         }
-        wood = load(textures.child("items/wood.png"));
+        for (Item item : Item.values()) {
+            FileHandle own = textures.child("items/" + item.shortName() + ".png");
+            if (own.exists()) {
+                itemArt.put(item, load(own));
+            }
+        }
         cracks = load(textures.child("effects/crack.png")).split(TILE, TILE)[0];
         Pixmap dot = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
         dot.setColor(Color.WHITE);
@@ -141,14 +146,14 @@ final class Art implements Disposable {
         if (item.tool != null) {
             return tool(item.tool).side().sprite();
         }
+        TextureRegion own = itemArt.get(item);
+        if (own != null) {
+            return own;
+        }
         if (item.places != null) {
             return icon(item.places);
         }
-        return switch (item) {
-            case WOOD -> wood;
-            case COAL -> icon(Tile.COAL_ORE);
-            default -> icon(Tile.byId(item.id));
-        };
+        return item == Item.COAL ? icon(Tile.COAL_ORE) : icon(Tile.byId(item.id));
     }
 
     @Override

@@ -12,6 +12,7 @@ import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.TileCodec;
 import com.officialgl.neorpg.core.Tool;
 import com.officialgl.neorpg.core.Rules;
+import com.officialgl.neorpg.core.Survival;
 import com.officialgl.neorpg.core.World;
 import com.officialgl.neorpg.core.net.ClientMessage;
 import java.io.IOException;
@@ -29,6 +30,7 @@ public final class SelfTest {
         movement();
         rules();
         crafting();
+        survival();
         layers();
         toolRoles();
         generation();
@@ -39,7 +41,9 @@ public final class SelfTest {
             serverAndSave(home);
             corruptSave(home);
             miningTime(home);
+            thirstAndDeath(home);
             oldSave(home);
+            secondSave(home);
             buriedOre(home);
             threadedServer(home);
         } finally {
@@ -184,6 +188,94 @@ public final class SelfTest {
                 && w.get(6, 6, 0) == Tile.IRON_ORE, "a full inventory keeps the ore in the ground");
     }
 
+    private static void survival() {
+        World w = new World(16, 16, 1);
+        Player p = new Player(5.5f, 5.5f, 0);
+        for (int i = 0; i < 60 * 60; i++) {
+            Survival.tick(p);
+        }
+        check(p.hunger < 19 && p.thirst < p.hunger && p.health == 20, "thirst drains faster");
+        p.thirst = 0;
+        p.health = 10;
+        for (int i = 0; i < 60 * 8; i++) {
+            Survival.tick(p);
+        }
+        check(p.health < 8.1f && p.health > 7.9f, "thirst hurts");
+        p.inventory.add(Item.CLEAN_WATER, 1);
+        check(Survival.consume(p, 0, 0f) && p.thirst == 8 && p.inventory.count(Item.BOTTLE) == 1, "drink, keep bottle");
+        p.inventory.add(Item.DIRTY_WATER, 2);
+        float before = p.health;
+        int slot = p.inventory.ids().indexOf("core:dirty_water");
+        Survival.consume(p, slot, 0.9f);
+        check(p.health == before, "lucky sip");
+        Survival.consume(p, slot, 0.1f);
+        check(p.health == before - 3, "dirty water can make you ill");
+        check(!Survival.consume(p, 29, 0f), "nothing to eat");
+
+        w.set(7, 5, 0, Tile.CAMPFIRE);
+        Player cook = new Player(5.5f, 5.5f, 0);
+        cook.inventory.add(Item.WHEAT, 3);
+        check(Recipe.byId("core:bread").craft(w, cook) && cook.inventory.count(Item.BREAD) == 1, "bread at the fire");
+        cook.inventory.add(Item.DIRTY_WATER, 4);
+        cook.inventory.add(Item.LEAVES, 2);
+        check(!Recipe.byId("core:clean_water").craft(w, cook), "needs a purifier");
+        w.set(5, 7, 0, Tile.LEAF_PURIFIER);
+        check(Recipe.byId("core:clean_water").craft(w, cook) && cook.inventory.count(Item.LEAVES) == 0, "leaf purifier");
+        w.set(3, 5, 0, Tile.ADVANCED_PURIFIER);
+        check(Recipe.byId("core:pure_water").craft(w, cook) && cook.inventory.count(Item.PURE_WATER) == 3, "advanced");
+        w.set(5, 3, 0, Tile.TREE);
+        Actions.breakTile(w, cook, List.of(cook), 5, 3, 0, Tool.AXE);
+        check(cook.inventory.count(Item.LEAVES) == 2, "trees give leaves");
+        for (Item item : Item.values()) {
+            check(item.tool != null || item.places != null || item.food() != null || item == Item.BOTTLE // filled at water
+                    || Recipe.ALL.stream().anyMatch(r -> r.inputs().stream().anyMatch(in -> in.item() == item)),
+                    "no junk item: " + item);
+        }
+    }
+
+    private static void thirstAndDeath(Path home) throws IOException {
+        World pond = new World(16, 16, 1);
+        pond.set(7, 5, 0, Tile.WATER);
+        Player dying = new Player(5.5f, 5.5f, 0);
+        dying.inventory.add(Item.BOTTLE, 1);
+        dying.inventory.add(Item.APPLE, 2);
+        try (WorldStore store = WorldStore.open(home, "pond")) {
+            store.save(new WorldStore.Data(1, pond, new java.util.LinkedHashMap<>(java.util.Map.of("local", dying))));
+        }
+        GameServer server = new GameServer(WorldStore.open(home, "pond"), 5);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.FillBottle(7, 5, 0));
+        ticks(server, view, 1);
+        check(view.inventory().count(Item.DIRTY_WATER) == 1 && view.inventory().count(Item.BOTTLE) == 0, "fill");
+        view.send(new ClientMessage.SelectSlot(1));
+        view.send(new ClientMessage.Consume());
+        view.send(new ClientMessage.Consume());
+        ticks(server, view, 1);
+        check(view.inventory().count(Item.APPLE) == 1, "eating has a cooldown");
+        server.close();
+
+        Player starving = new Player(2.5f, 2.5f, 0);
+        starving.health = 0.1f;
+        starving.thirst = 0;
+        starving.inventory.add(Item.APPLE, 4);
+        try (WorldStore store = WorldStore.open(home, "death")) {
+            store.save(new WorldStore.Data(1, new World(16, 16, 1),
+                    new java.util.LinkedHashMap<>(java.util.Map.of("local", starving))));
+        }
+        GameServer grim = new GameServer(WorldStore.open(home, "death"), 5);
+        ClientView ghost = new ClientView(grim.connect());
+        ghost.send(new ClientMessage.Join("local"));
+        ticks(grim, ghost, 60);
+        check(ghost.stats().health() == 20 && ghost.interpolated(1).x() == 8.5f
+                && ghost.inventory().count(Item.APPLE) == 4, "death: respawn, full bars, keep items");
+        check(ghost.notice().startsWith("You died"), "death notice");
+        grim.close();
+        try (WorldStore store = WorldStore.open(home, "death")) {
+            check(store.loadOrCreate(1).players().get("local").thirst < 20, "bars are saved");
+        }
+    }
+
     private static void crafting() {
         World w = new World(16, 16, 1);
         Player p = new Player(5.5f, 5.5f, 0);
@@ -220,7 +312,7 @@ public final class SelfTest {
     private static void toolRoles() {
         for (Tile tile : Tile.values()) {
             for (Tool tool : Tool.values()) {
-                boolean expected = tool != Tool.SWORD && (tile == Tile.MUSHROOM || tile.minedWith() == tool);
+                boolean expected = tool != Tool.SWORD && (tile.minedWith() == null || tile.minedWith() == tool);
                 check(Rules.suits(tile, tool) == expected, tool + " on " + tile);
             }
         }
@@ -329,7 +421,14 @@ public final class SelfTest {
                         pack.resolve("textures/skins/" + skin + "/" + view + ".png")), skin + " " + view);
             }
         }
-        check(Files.exists(pack.resolve("textures/items/wood.png")), "wood picture");
+        for (Item item : Item.values()) {
+            if (item.tool == null) {
+                String own = item == Item.COAL ? "coal_ore" : item.shortName();
+                check(Files.exists(pack.resolve("textures/items/" + own + ".png"))
+                        || Files.exists(pack.resolve("textures/tiles/" + own + ".png"))
+                        || Files.exists(pack.resolve("textures/objects/" + own + ".png")), "picture for " + item);
+            }
+        }
         java.util.Properties tools = new java.util.Properties();
         try (var reader = Files.newBufferedReader(pack.resolve("tools.properties"))) {
             tools.load(reader);
@@ -428,7 +527,26 @@ public final class SelfTest {
         }
     }
 
-    /** A save written by the previous version, with resource counts and no inventory. */
+    private static void secondSave(Path home) throws IOException {
+        Path file = home.resolve("worlds/older/world.dat");
+        Files.createDirectories(file.getParent());
+        try (var in = SelfTest.class.getResourceAsStream("/world-v2.dat")) {
+            Files.copy(in, file);
+        }
+        // An earlier upgrade already left its own backup behind.
+        Files.writeString(file.resolveSibling("world.dat.v1"), "earlier");
+        byte[] original = Files.readAllBytes(file);
+        new GameServer(WorldStore.open(home, "older"), 1).close();
+        try (WorldStore store = WorldStore.open(home, "older")) {
+            WorldStore.Data data = store.loadOrCreate(1);
+            Player player = data.players().get("local");
+            check(player.inventory.count(Item.WOOD) == 7 && player.thirst == 20
+                    && data.chests().get(new Pos(3, 3, 0)).count(Item.STONE) == 11, "second format converts");
+        }
+        check(Arrays.equals(Files.readAllBytes(file.resolveSibling("world.dat.v2")), original), "v2 original kept");
+    }
+
+    /** The first save format, with resource counts and no inventory. */
     private static void oldSave(Path home) throws IOException {
         Path file = home.resolve("worlds/old/world.dat");
         Files.createDirectories(file.getParent());
@@ -440,6 +558,7 @@ public final class SelfTest {
         server.close();
         try (WorldStore store = WorldStore.open(home, "old")) {
             WorldStore.Data data = store.loadOrCreate(1);
+            check(data.players().get("local").health == 20, "old saves start with full bars");
             Inventory items = data.players().get("local").inventory;
             check(data.world().get(3, 3, 0) == Tile.WALL && data.world().get(2, 2, 1) == Tile.IRON_ORE, "old world");
             check(items.get(0).item() == Item.PICKAXE && items.count(Item.WOOD) == 9 && items.count(Item.COAL) == 120

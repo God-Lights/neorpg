@@ -48,6 +48,19 @@ public final class World {
         tiles[index(x, y, z)] = tile;
     }
 
+    /** Grows a small patch of wild wheat on surface grass. */
+    public static void sowWheat(World world, Random random) {
+        int cx = random.nextInt(world.width);
+        int cy = random.nextInt(world.height);
+        for (int n = 0; n < 5; n++) {
+            int x = cx + random.nextInt(3) - 1;
+            int y = cy + random.nextInt(3) - 1;
+            if (world.contains(x, y, 0) && !world.isBorder(x, y) && world.get(x, y, 0) == Tile.GRASS) {
+                world.set(x, y, 0, Tile.WHEAT);
+            }
+        }
+    }
+
     /** Whether at least one of the four neighbours on this layer is open. */
     public boolean exposed(int x, int y, int z) {
         return get(x + 1, y, z).walkable || get(x - 1, y, z).walkable
@@ -81,6 +94,9 @@ public final class World {
                 world.set(0, y, z, Tile.WALL);
                 world.set(width - 1, y, z, Tile.WALL);
             }
+        }
+        for (int i = 0; i < width * height / 900; i++) {
+            sowWheat(world, random);
         }
         // Open spawn area with a short cobble path, and a ready-made cave entrance.
         int cx = width / 2;

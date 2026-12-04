@@ -8,6 +8,7 @@ import com.officialgl.neorpg.core.Pos;
 import com.officialgl.neorpg.core.Recipe;
 import com.officialgl.neorpg.core.Rules;
 import com.officialgl.neorpg.core.Simulation;
+import com.officialgl.neorpg.core.Survival;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.TileCodec;
 import com.officialgl.neorpg.core.Tool;
@@ -20,6 +21,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.LockSupport;
@@ -30,6 +32,10 @@ public final class GameServer implements AutoCloseable {
     private static final long TICK_NANOS = 1_000_000_000L / 60;
     private static final long AUTOSAVE_TICKS = 60 * 30;
     private static final int MESSAGES_PER_TICK = 64;
+    private static final int USE_COOLDOWN = 60;
+    private static final int WHEAT_EVERY = 60 * 20;
+    private static final int WHEAT_ENOUGH = 40;
+    private static final float APPLE_CHANCE = 0.25f;
     private static final Pattern PLAYER_ID = Pattern.compile("[A-Za-z0-9_-]{1,32}");
 
     private static final class Session {
@@ -41,6 +47,8 @@ public final class GameServer implements AutoCloseable {
         int selected;
         Pos chest;
         Job job;
+        long usedAt = -USE_COOLDOWN;
+        ServerMessage.Stats sentStats;
 
         Tool tool() {
             Item.Stack held = sim.player.inventory.get(selected);
@@ -72,6 +80,7 @@ public final class GameServer implements AutoCloseable {
     private final WorldStore.Data data;
     private final List<Session> sessions = new CopyOnWriteArrayList<>();
     private long tick;
+    private final Random random;
     private boolean dirty;
     private volatile boolean running;
     private volatile Throwable failure;
@@ -82,6 +91,7 @@ public final class GameServer implements AutoCloseable {
     public GameServer(WorldStore store, long newSeed) throws IOException {
         this.store = store;
         this.data = store.loadOrCreate(newSeed);
+        this.random = new Random(newSeed);
         // A new world is written straight away, so a bad disk shows up at start.
         store.save(data);
     }
@@ -141,6 +151,14 @@ public final class GameServer implements AutoCloseable {
             if (session.sim != null && session.job != null) {
                 mine(session);
             }
+        }
+        for (Session session : sessions) {
+            if (session.sim != null) {
+                live(session);
+            }
+        }
+        if (tick % WHEAT_EVERY == 0) {
+            regrow();
         }
         // Walking away from a chest closes it.
         for (Session session : sessions) {
@@ -225,6 +243,14 @@ public final class GameServer implements AutoCloseable {
                 }
             }
             case ClientMessage.QuickMove q -> quickMove(session, q.from(), q.slot());
+            case ClientMessage.Consume use -> {
+                if (tick - session.usedAt >= USE_COOLDOWN
+                        && Survival.consume(player, session.selected, random.nextFloat())) {
+                    session.usedAt = tick;
+                    contentsChanged(session);
+                }
+            }
+            case ClientMessage.FillBottle f -> fill(session, f.x(), f.y(), f.z());
             case ClientMessage.Craft c -> {
                 Recipe recipe = Recipe.byId(c.recipeId());
                 if (recipe != null && recipe.craft(world, player)) {
@@ -288,10 +314,83 @@ public final class GameServer implements AutoCloseable {
         }
         session.job = null;
         Player player = session.sim.player;
-        publish(session, job.dz != 0
+        List<Actions.Change> changes = job.dz != 0
                 ? Actions.changeLayer(data.world(), player, job.dz, session.tool())
                 : Actions.breakTile(data.world(), player, players(), job.pos.x(), job.pos.y(), job.pos.z(),
-                        session.tool()));
+                        session.tool());
+        if (job.dz == 0 && job.tile == Tile.TREE && !changes.isEmpty() && random.nextFloat() < APPLE_CHANCE) {
+            player.inventory.add(Item.APPLE, 1);
+        }
+        publish(session, changes);
+    }
+
+    private void fill(Session session, int x, int y, int z) {
+        Player player = session.sim.player;
+        Item.Stack held = player.inventory.get(session.selected);
+        if (held == null || held.item() != Item.BOTTLE || !Rules.inReach(data.world(), player, x, y, z)
+                || data.world().get(x, y, z) != Tile.WATER) {
+            return;
+        }
+        Inventory result = player.inventory.copy();
+        result.takeOne(session.selected);
+        if (result.add(Item.DIRTY_WATER, 1)) {
+            player.inventory.copyFrom(result);
+            contentsChanged(session);
+        }
+    }
+
+    /** Hunger, thirst and dying. */
+    private void live(Session session) {
+        Player player = session.sim.player;
+        Survival.tick(player);
+        if (player.health <= 0) {
+            Player at = spawn(data.world());
+            player.respawn(at.x(), at.y(), at.z());
+            session.job = null;
+            if (session.chest != null) {
+                closeChest(session);
+            }
+            session.connection.send(new ServerMessage.Notice("You died. You kept your things."));
+        }
+        // Bars drain all the time, so the save is always slightly behind.
+        dirty = true;
+        ServerMessage.Stats stats = new ServerMessage.Stats((int) Math.ceil(player.health),
+                (int) Math.ceil(player.hunger), (int) Math.ceil(player.thirst));
+        if (!stats.equals(session.sentStats)) {
+            session.sentStats = stats;
+            session.connection.send(stats);
+        }
+    }
+
+    /** Wild wheat comes back, and appears in worlds saved before it existed. */
+    private void regrow() {
+        World world = data.world();
+        int count = 0;
+        for (int y = 0; y < world.height; y++) {
+            for (int x = 0; x < world.width; x++) {
+                count += world.get(x, y, 0) == Tile.WHEAT ? 1 : 0;
+            }
+        }
+        if (count >= WHEAT_ENOUGH) {
+            return;
+        }
+        Tile[] before = surface();
+        World.sowWheat(world, random);
+        for (int i = 0; i < before.length; i++) {
+            if (world.get(i % world.width, i / world.width, 0) != before[i]) {
+                announce(i % world.width, i / world.width, 0);
+                dirty = true;
+            }
+        }
+    }
+
+    private Tile[] surface() {
+        World world = data.world();
+        Tile[] tiles = new Tile[world.width * world.height];
+        for (int i = 0; i < tiles.length; i++) {
+            tiles[i] = world.get(i % world.width, i / world.width, 0);
+        }
+        return tiles;
     }
 
     private void join(Session session, String id) {
@@ -311,6 +410,9 @@ public final class GameServer implements AutoCloseable {
                 fresh.inventory.addStarterKit();
             } else {
                 fresh.inventory.copyFrom(player.inventory);
+                fresh.health = player.health;
+                fresh.hunger = player.hunger;
+                fresh.thirst = player.thirst;
             }
             player = fresh;
             data.players().put(id, player);

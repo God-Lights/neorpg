@@ -53,9 +53,10 @@ public final class Rules {
                 && canSetTile(world, actor, players, x, y, z, floorAfterBreaking(world, x, y, z));
     }
 
-    /** Felled trees leave grass; everything else leaves dirt. */
+    /** Felled trees and cut wheat leave grass; everything else leaves dirt. */
     public static Tile floorAfterBreaking(World world, int x, int y, int z) {
-        return world.get(x, y, z) == Tile.TREE && z == 0 ? Tile.GRASS : Tile.DIRT;
+        Tile tile = world.get(x, y, z);
+        return z == 0 && (tile == Tile.TREE || tile == Tile.WHEAT) ? Tile.GRASS : Tile.DIRT;
     }
 
     /**

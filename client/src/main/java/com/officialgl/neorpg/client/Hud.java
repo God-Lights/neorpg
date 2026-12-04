@@ -10,6 +10,9 @@ import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Recipe;
+import com.officialgl.neorpg.core.Survival;
+import com.officialgl.neorpg.core.Tile;
+import com.officialgl.neorpg.core.net.ServerMessage;
 import com.officialgl.neorpg.core.net.ClientMessage;
 import java.util.stream.Collectors;
 
@@ -26,7 +29,11 @@ final class Hud {
 
     private static final int HOTBAR_SLOT = 52;
     private static final int SLOT = 44;
-    private static final int ROW = 40;
+    private static final int ROW = 38;
+    private static final Tile[] STATIONS = {null, Tile.WORKBENCH, Tile.CAMPFIRE, Tile.LEAF_PURIFIER,
+            Tile.ADVANCED_PURIFIER};
+    private static final String[] TABS = {"hand", "bench", "fire", "leaf", "advanced"};
+    private int tab;
     private static final Color SELECTED = new Color(0.95f, 0.78f, 0.3f, 1f);
     private static final Color FRAME = new Color(0.3f, 0.32f, 0.38f, 0.95f);
 
@@ -43,6 +50,30 @@ final class Hud {
         this.batch = batch;
         this.font = font;
         this.art = art;
+    }
+
+    /** Opens the recipe page of a station, or the by-hand page for null. */
+    void showStation(Tile station) {
+        for (int i = 0; i < STATIONS.length; i++) {
+            if (STATIONS[i] == station) {
+                tab = i;
+            }
+        }
+    }
+
+    void stats(ServerMessage.Stats stats, float width) {
+        float x = (width - HOTBAR_SLOT * Inventory.HOTBAR) / 2;
+        bar("HP", stats.health(), x, new Color(0.85f, 0.22f, 0.25f, 1));
+        bar("FOOD", stats.hunger(), x + 178, new Color(0.86f, 0.6f, 0.2f, 1));
+        bar("WATER", stats.thirst(), x + 356, new Color(0.2f, 0.55f, 0.9f, 1));
+    }
+
+    private void bar(String label, int value, float x, Color color) {
+        box(x, 64, 164, 20);
+        batch.setColor(color);
+        batch.draw(art.white, x + 2, 66, 160 * value / Survival.MAX, 16);
+        batch.setColor(Color.WHITE);
+        font.draw(batch, label + " " + value, x + 6, 79);
     }
 
     void forgetSelection() {
@@ -63,7 +94,7 @@ final class Hud {
         if (panel == Panel.INVENTORY) {
             float left = (width - 900) / 2;
             float top = height - 120;
-            box(left - 12, top - 400, 924, 436);
+            box(left - 12, top - 440, 924, 476);
             font.draw(batch, "Inventory", left, top + 20);
             grid(view, ClientMessage.INVENTORY, view.inventory(), left, top, mouse);
             font.draw(batch, "click, then click: move or swap", left, top - 3 * SLOT - 24);
@@ -115,24 +146,43 @@ final class Hud {
     }
 
     private void recipes(ClientView view, Player player, float left, float top, Mouse mouse) {
-        boolean bench = Recipe.workbenchNear(view.world(), player);
-        font.draw(batch, bench ? "Craft  (workbench nearby)" : "Craft  (* needs a workbench nearby)", left, top + 20);
-        float y = top - ROW;
+        for (int i = 0; i < STATIONS.length; i++) {
+            float x = left + i * 88;
+            boolean near = Recipe.stationNear(view.world(), player, STATIONS[i]);
+            batch.setColor(i == tab ? SELECTED : FRAME);
+            batch.draw(art.white, x, top + 4, 86, 24);
+            batch.setColor(Color.WHITE);
+            font.setColor(i == tab ? Color.BLACK : near ? Color.WHITE : Color.GRAY);
+            font.draw(batch, TABS[i], x, top + 21, 86, Align.center, false);
+            font.setColor(Color.WHITE);
+            if (mouse.click() && mouse.in(x, top + 4, 86, 24)) {
+                tab = i;
+            }
+        }
+        boolean near = Recipe.stationNear(view.world(), player, STATIONS[tab]);
+        if (!near) {
+            font.draw(batch, "stand near a " + STATIONS[tab].shortName().replace('_', ' ') + " to use these",
+                    left, top - 6);
+        }
+        float y = top - 24 - ROW;
         for (Recipe recipe : Recipe.ALL) {
-            boolean ready = (bench || !recipe.needsWorkbench())
+            if (recipe.station() != STATIONS[tab]) {
+                continue;
+            }
+            boolean ready = near
                     && recipe.inputs().stream().allMatch(in -> view.inventory().count(in.item()) >= in.count());
             boolean over = mouse.in(left, y, 440, ROW - 2);
             batch.setColor(ready ? new Color(0.22f, over ? 0.42f : 0.3f, 0.22f, 0.95f) : new Color(0.2f, 0.2f, 0.23f, 0.9f));
             batch.draw(art.white, left, y, 440, ROW - 2);
             batch.setColor(Color.WHITE);
-            icon(art.icon(recipe.output()), left + 4, y + 3, 32);
+            icon(art.icon(recipe.output()), left + 4, y + 3, 30);
             font.setColor(ready ? Color.WHITE : Color.GRAY);
             String needs = recipe.inputs().stream()
                     .map(in -> name(in.item()) + " " + view.inventory().count(in.item()) + "/" + in.count())
                     .collect(Collectors.joining(", "));
-            font.draw(batch, name(recipe.output()) + (recipe.count() > 1 ? " x" + recipe.count() : "")
-                    + (recipe.needsWorkbench() ? " *" : ""), left + 44, y + ROW - 7);
-            font.draw(batch, needs, left + 44, y + 17);
+            font.draw(batch, name(recipe.output()) + (recipe.count() > 1 ? " x" + recipe.count() : ""),
+                    left + 42, y + ROW - 6);
+            font.draw(batch, needs, left + 42, y + 16);
             font.setColor(Color.WHITE);
             if (over && mouse.click() && ready) {
                 view.send(new ClientMessage.Craft(recipe.id()));

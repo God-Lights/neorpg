@@ -32,8 +32,8 @@ import java.util.zip.GZIPOutputStream;
 /** One world folder: worlds/NAME/world.dat. Holds a lock so only one server uses it. */
 public final class WorldStore implements AutoCloseable {
     private static final int MAGIC = 0x4E525047; // "NRPG"
-    /** 1: resource counts only. 2: inventory slots and chests. */
-    private static final int VERSION = 2;
+    /** 1: resource counts only. 2: inventory slots and chests. 3: health, hunger and thirst. */
+    private static final int VERSION = 3;
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
     public record Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests) {
@@ -88,9 +88,10 @@ public final class WorldStore implements AutoCloseable {
             return new Data(newSeed, world, new LinkedHashMap<>());
         }
         try {
-            if (version(file) < VERSION) {
+            int found = version(file);
+            if (found < VERSION) {
                 // Keep the old format around: older builds cannot read the new one.
-                Path old = folder.resolve("world.dat.v1");
+                Path old = folder.resolve("world.dat.v" + found);
                 if (!Files.exists(old)) {
                     Files.copy(file, old);
                 }
@@ -143,6 +144,11 @@ public final class WorldStore implements AutoCloseable {
                     migrateResources(in, player.inventory);
                 } else {
                     readSlots(in, player.inventory);
+                }
+                if (version >= 3) {
+                    player.health = in.readFloat();
+                    player.hunger = in.readFloat();
+                    player.thirst = in.readFloat();
                 }
                 players.put(id, player);
             }
@@ -255,6 +261,9 @@ public final class WorldStore implements AutoCloseable {
             out.writeFloat(player.y());
             out.writeInt(player.z());
             writeSlots(out, player.inventory);
+            out.writeFloat(player.health);
+            out.writeFloat(player.hunger);
+            out.writeFloat(player.thirst);
         }
         out.writeInt(data.chests().size());
         for (Map.Entry<Pos, Inventory> entry : data.chests().entrySet()) {
