@@ -125,6 +125,7 @@ public final class GameServer implements AutoCloseable {
         this.data = store.loadOrCreate(newSeed);
         this.random = new Random(newSeed);
         seedWheat();
+        seedSprings();
         nextItem = data.ground().stream().mapToInt(item -> item.id).max().orElse(0) + 1;
         // A new world is written straight away, so a bad disk shows up at start.
         store.save(data);
@@ -675,6 +676,22 @@ public final class GameServer implements AutoCloseable {
         }
         for (int attempt = 0; attempt < 200 && wheat() < WHEAT_ENOUGH; attempt++) {
             World.sowWheat(world, random);
+        }
+    }
+
+    /** Worlds saved before springs existed get them once, away from players and their things. */
+    private void seedSprings() {
+        World world = data.world();
+        if (world.width < 32 || world.hasUndergroundWater()) {
+            return;
+        }
+        List<Pos> keepClear = new ArrayList<>(data.chests().keySet());
+        data.players().values().forEach(p -> keepClear.add(
+                new Pos((int) Math.floor(p.x()), (int) Math.floor(p.y()), p.z())));
+        data.ground().forEach(i -> keepClear.add(
+                new Pos((int) Math.floor(i.x), (int) Math.floor(i.y), i.z)));
+        for (int z = 1; z < world.depth; z++) {
+            world.addSprings(z, random, keepClear);
         }
     }
 

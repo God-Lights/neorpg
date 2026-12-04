@@ -48,6 +48,74 @@ public final class World {
         tiles[index(x, y, z)] = tile;
     }
 
+    /** Springs stay this far, in tiles, from ladders, furniture and anything listed. */
+    private static final int SPRING_CLEARANCE = 3;
+
+    /**
+     * Puts a few springs on an underground layer. Water is solid, so one only goes where all eight
+     * neighbours are open: it can never close off a tunnel.
+     *
+     * @param keepClear places, such as players, that springs must stay away from
+     */
+    public void addSprings(int z, Random random, java.util.Collection<Pos> keepClear) {
+        java.util.List<Pos> room = new java.util.ArrayList<>();
+        for (int y = 2; y < height - 2; y++) {
+            for (int x = 2; x < width - 2; x++) {
+                if (springFits(x, y, z, keepClear)) {
+                    room.add(new Pos(x, y, z));
+                }
+            }
+        }
+        java.util.Collections.shuffle(room, random);
+        int wanted = 3 + random.nextInt(4);
+        java.util.List<Pos> placed = new java.util.ArrayList<>();
+        for (Pos pos : room) {
+            if (placed.size() == wanted) {
+                break;
+            }
+            // Spread out, so two never join up around a gap.
+            if (placed.stream().allMatch(o -> Math.abs(o.x() - pos.x()) + Math.abs(o.y() - pos.y()) > 8)) {
+                set(pos.x(), pos.y(), z, Tile.WATER);
+                placed.add(pos);
+            }
+        }
+    }
+
+    private boolean springFits(int x, int y, int z, java.util.Collection<Pos> keepClear) {
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                Tile tile = get(x + dx, y + dy, z);
+                if (tile != Tile.DIRT && tile != Tile.MUSHROOM) {
+                    return false;
+                }
+            }
+        }
+        for (int dy = -SPRING_CLEARANCE; dy <= SPRING_CLEARANCE; dy++) {
+            for (int dx = -SPRING_CLEARANCE; dx <= SPRING_CLEARANCE; dx++) {
+                Tile tile = get(x + dx, y + dy, z);
+                if (tile == Tile.LADDER || tile.isStation()) {
+                    return false;
+                }
+            }
+        }
+        return keepClear.stream().noneMatch(p -> p.z() == z
+                && Math.max(Math.abs(p.x() - x), Math.abs(p.y() - y)) <= SPRING_CLEARANCE);
+    }
+
+    /** Whether any layer below the surface has water. */
+    public boolean hasUndergroundWater() {
+        for (int z = 1; z < depth; z++) {
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    if (get(x, y, z) == Tile.WATER) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     /** Grows a small patch of wild wheat on surface grass. */
     public static void sowWheat(World world, Random random) {
         int cx = random.nextInt(world.width);
@@ -117,6 +185,9 @@ public final class World {
             }
             world.set(cx - 2, cy + 2, 0, Tile.LADDER);
             world.set(cx - 2, cy + 2, 1, Tile.LADDER);
+        }
+        for (int z = 1; z < depth; z++) {
+            world.addSprings(z, random, java.util.List.of());
         }
         return world;
     }

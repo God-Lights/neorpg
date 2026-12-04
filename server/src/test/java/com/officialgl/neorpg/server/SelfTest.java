@@ -48,6 +48,7 @@ public final class SelfTest {
             thirstAndDeath(home);
             creatures(home);
             ground(home);
+            springs(home);
             fallsToGround(home);
             shaking(home);
             thirdSave(home);
@@ -511,6 +512,87 @@ public final class SelfTest {
         ticks(chop, view, 30);
         check(view.inventory().count(Item.WOOD) == 3 && view.groundItems().isEmpty(), "walking over picks it up");
         chop.close();
+    }
+
+    private static int water(World world, int z) {
+        int count = 0;
+        for (int y = 0; y < world.height; y++) {
+            for (int x = 0; x < world.width; x++) {
+                count += world.get(x, y, z) == Tile.WATER ? 1 : 0;
+            }
+        }
+        return count;
+    }
+
+    private static void springs(Path home) throws IOException {
+        for (long seed : new long[] {1, 99, 123456789012L}) {
+            World world = World.generate(96, 96, 8, seed);
+            for (int z = 1; z < 8; z++) {
+                check(water(world, z) >= 1 && water(world, z) <= 6, "layer " + z + " has a few springs, seed " + seed);
+                for (int y = 1; y < 95; y++) {
+                    for (int x = 1; x < 95; x++) {
+                        if (world.get(x, y, z) != Tile.WATER) {
+                            continue;
+                        }
+                        for (int dy = -1; dy <= 1; dy++) {
+                            for (int dx = -1; dx <= 1; dx++) {
+                                if ((dx != 0 || dy != 0) && !world.get(x + dx, y + dy, z).walkable) {
+                                    throw new AssertionError("spring could block a passage");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            check(world.get(46, 50, 1) == Tile.LADDER && world.get(46, 49, 1).walkable, "entrance left open");
+        }
+        // An old world: open caverns and no water below.
+        World old = new World(48, 48, 3);
+        for (int z = 1; z < 3; z++) {
+            for (int y = 0; y < 48; y++) {
+                for (int x = 0; x < 48; x++) {
+                    old.set(x, y, z, Tile.DIRT);
+                }
+            }
+        }
+        Player deep = new Player(20.5f, 20.5f, 2);
+        try (WorldStore store = WorldStore.open(home, "dry")) {
+            store.save(new WorldStore.Data(1, old, new java.util.LinkedHashMap<>(java.util.Map.of("local", deep))));
+        }
+        new GameServer(WorldStore.open(home, "dry"), 5).close();
+        long[] first;
+        try (WorldStore store = WorldStore.open(home, "dry")) {
+            World world = store.loadOrCreate(1).world();
+            check(water(world, 1) > 0 && water(world, 2) > 0, "old worlds get springs");
+            for (int dy = -3; dy <= 3; dy++) {
+                for (int dx = -3; dx <= 3; dx++) {
+                    check(world.get(20 + dx, 20 + dy, 2) != Tile.WATER, "not around a player");
+                }
+            }
+            first = new long[] {water(world, 1), water(world, 2)};
+        }
+        new GameServer(WorldStore.open(home, "dry"), 6).close();
+        try (WorldStore store = WorldStore.open(home, "dry")) {
+            World world = store.loadOrCreate(1).world();
+            check(water(world, 1) == first[0] && water(world, 2) == first[1], "springs are added only once");
+        }
+        World pool = new World(16, 16, 3);
+        pool.set(7, 5, 2, Tile.WATER);
+        Player drinker = new Player(5.5f, 5.5f, 2);
+        drinker.inventory.add(Item.BOTTLE, 2);
+        try (WorldStore store = WorldStore.open(home, "pool")) {
+            store.save(new WorldStore.Data(1, pool, new java.util.LinkedHashMap<>(java.util.Map.of("local", drinker))));
+        }
+        GameServer server = new GameServer(WorldStore.open(home, "pool"), 5);
+        server.setNaturalSpawns(false);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.FillBottle(7, 5, 2));
+        view.send(new ClientMessage.FillBottle(7, 5, 2));
+        ticks(server, view, 1);
+        check(view.inventory().count(Item.DIRTY_WATER) == 2 && view.world().get(7, 5, 2) == Tile.WATER,
+                "a spring never runs dry");
+        server.close();
     }
 
     private static void shaking(Path home) throws IOException {
