@@ -20,6 +20,7 @@ import com.officialgl.neorpg.server.Config;
 import com.officialgl.neorpg.server.PackCatalog;
 import com.officialgl.neorpg.server.WorldCatalog;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -162,6 +163,8 @@ final class Lobby extends ScreenAdapter {
         TextButton play = button("Play", () -> play(chosen));
         TextButton delete = button("Delete", this::showDelete);
         play.setDisabled(chosen == null);
+        TextButton packs = button("Edit Packs", this::showEditPacks);
+        packs.setDisabled(chosen == null);
         delete.setDisabled(chosen == null);
         buttons.add(play).size(146, 44).pad(4);
         buttons.add(button("Create New", () -> {
@@ -169,6 +172,8 @@ final class Lobby extends ScreenAdapter {
             showCreate();
         })).size(146, 44).pad(4);
         buttons.add(delete).size(146, 44).pad(4);
+        buttons.row();
+        buttons.add(packs).size(146, 40).pad(4);
         buttons.add(button("Back", () -> {
             message = "";
             showTitle();
@@ -206,7 +211,10 @@ final class Lobby extends ScreenAdapter {
         table.add(name).size(420, 40).padBottom(14).row();
         table.add(new Label("Seed (leave empty for a random one)", ui.text)).left().padBottom(4).row();
         table.add(seed).size(420, 40).padBottom(20).row();
-        table.add(button("Create World", () -> create(name.getText(), seed.getText()))).size(420, 46).padBottom(8).row();
+        List<String> chosenPacks = new ArrayList<>();
+        table.add(packToggles(Manifest.Type.BEHAVIOR, chosenPacks, () -> { })).padBottom(12).row();
+        table.add(button("Create World", () -> create(name.getText(), seed.getText(), chosenPacks)))
+                .size(420, 46).padBottom(8).row();
         table.add(button("Cancel", this::showWorlds)).size(420, 46).row();
         note(table);
         stage.setKeyboardFocus(name);
@@ -222,12 +230,86 @@ final class Lobby extends ScreenAdapter {
     }
 
     void create(String name, String seed) {
+        create(name, seed, List.of());
+    }
+
+    private void create(String name, String seed, List<String> behaviorPacks) {
         try {
-            play(app.catalog.create(name, seed));
+            WorldCatalog.Entry world = app.catalog.create(name, seed);
+            app.catalog.setPacks(world.folder(), Manifest.Type.BEHAVIOR, behaviorPacks);
+            play(world);
         } catch (IOException e) {
             message = "Could not create the world: " + e.getMessage();
             showWorlds();
         }
+    }
+
+    /**
+     * A list of installed packs of one type, each switched on or off. The chosen ids are kept in
+     * load order: the one switched on last wins.
+     */
+    private Table packToggles(Manifest.Type type, List<String> chosenIds, Runnable changed) {
+        Table list = new Table();
+        PackCatalog.Result found = new PackCatalog(app.catalog.home()).find(type);
+        String title = type == Manifest.Type.MOD ? "Mods" : "Behavior packs";
+        list.add(new Label(found.packs().isEmpty() ? title + ": put them in the " + type.folder + " folder"
+                : title, ui.faint)).padBottom(4).row();
+        for (PackCatalog.Pack pack : found.packs()) {
+            TextButton toggle = new TextButton("", ui.row);
+            Runnable label = () -> toggle.setText((chosenIds.contains(pack.id()) ? "[on]  " : "[off] ")
+                    + pack.manifest().name());
+            toggle.addListener(new ChangeListener() {
+                @Override
+                public void changed(ChangeEvent event, Actor actor) {
+                    if (!chosenIds.remove(pack.id())) {
+                        chosenIds.add(pack.id());
+                    }
+                    toggle.setProgrammaticChangeEvents(false);
+                    toggle.setChecked(chosenIds.contains(pack.id()));
+                    label.run();
+                    changed.run();
+                }
+            });
+            toggle.setProgrammaticChangeEvents(false);
+            toggle.setChecked(chosenIds.contains(pack.id()));
+            label.run();
+            list.add(toggle).size(420, 30).padBottom(3).row();
+        }
+        for (String problem : found.problems().subList(0, Math.min(3, found.problems().size()))) {
+            Label label = new Label(problem, ui.warning);
+            label.setEllipsis(true);
+            list.add(label).width(420).row();
+        }
+        return list;
+    }
+
+    private void showEditPacks() {
+        WorldCatalog.Entry world = chosen;
+        if (world == null) {
+            return;
+        }
+        Table table = page("Packs of " + world.name());
+        Path folder = app.catalog.home().resolve("worlds").resolve(world.folder());
+        for (Manifest.Type type : new Manifest.Type[] {Manifest.Type.BEHAVIOR}) {
+            List<String> ids;
+            try {
+                ids = WorldCatalog.packs(folder, type);
+            } catch (IOException e) {
+                report("Cannot read the world: " + e.getMessage());
+                return;
+            }
+            table.add(packToggles(type, ids, () -> {
+                try {
+                    app.catalog.setPacks(world.folder(), type, ids);
+                } catch (IOException e) {
+                    report("Could not save the choice: " + e.getMessage());
+                }
+            })).padBottom(12).row();
+        }
+        table.add(button("Done", () -> {
+            message = "";
+            showWorlds();
+        })).size(320, 44).row();
     }
 
     void play(WorldCatalog.Entry world) {

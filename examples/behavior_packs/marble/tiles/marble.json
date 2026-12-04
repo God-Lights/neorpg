@@ -1,0 +1,8 @@
+{
+  "walkable": false,
+  "placeable": true,
+  "tool": "pickaxe",
+  "hardness": 2.0,
+  "texture": "marble_block",
+  "drops": [{ "item": "marble:marble" }]
+}

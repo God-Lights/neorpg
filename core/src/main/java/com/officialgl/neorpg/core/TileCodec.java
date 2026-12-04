@@ -22,17 +22,21 @@ public final class TileCodec {
     }
 
     private static Encoded encode(World world, boolean hideBuried) {
+        // Only tiles that occur are listed: a pack whose blocks were never used can be removed.
         List<String> palette = new ArrayList<>();
-        for (Tile tile : Tile.values()) {
-            palette.add(tile.id);
-        }
+        int[] slot = new int[Tile.values().length];
+        java.util.Arrays.fill(slot, -1);
         short[] data = new short[world.width * world.height * world.depth];
         int i = 0;
         for (int z = 0; z < world.depth; z++) {
             for (int y = 0; y < world.height; y++) {
                 for (int x = 0; x < world.width; x++) {
                     Tile tile = hideBuried ? world.shown(x, y, z) : world.get(x, y, z);
-                    data[i++] = (short) tile.ordinal();
+                    if (slot[tile.ordinal()] < 0) {
+                        slot[tile.ordinal()] = palette.size();
+                        palette.add(tile.id);
+                    }
+                    data[i++] = (short) slot[tile.ordinal()];
                 }
             }
         }

@@ -48,7 +48,7 @@ final class NeoRpgApp extends Game {
         font = new BitmapFont();
         big = new BitmapFont();
         big.getData().setScale(2.6f);
-        art = loadArt();
+        art = loadArt(startIn == null ? List.of() : startIn.packs());
         ui = new Ui(art.white, font, big);
         lobby = new Lobby(this);
         if (startIn != null) {
@@ -59,16 +59,21 @@ final class NeoRpgApp extends Game {
         }
     }
 
-    private Art loadArt() {
+    /** @param worldPacks behaviour packs of the open world, which may bring textures */
+    private Art loadArt(List<PackCatalog.Pack> worldPacks) {
         Path home = catalog.home();
         // The built-in pack ships with the game; other packs live in the game home.
-        return new Art(ResourceStack.of(Path.of("packs/core").toAbsolutePath(), new PackCatalog(home), List.of(),
+        return new Art(ResourceStack.of(Path.of("packs/core").toAbsolutePath(), new PackCatalog(home), worldPacks,
                 new Config(home).resourcePacks()));
     }
 
     /** Applies a changed pack selection. Only from the lobby; the new set is loaded before the old goes. */
     void reloadArt() {
-        Art fresh = loadArt();
+        useArt(List.of());
+    }
+
+    private void useArt(List<PackCatalog.Pack> worldPacks) {
+        Art fresh = loadArt(worldPacks);
         art.dispose();
         art = fresh;
         ui = new Ui(art.white, font, big);
@@ -89,7 +94,10 @@ final class NeoRpgApp extends Game {
             return "Could not open the world: " + e.getMessage();
         }
         running.set(server);
-        pending = () -> setScreen(new NeoRpgGame(this, server, false));
+        pending = () -> {
+            useArt(server.packs());
+            setScreen(new NeoRpgGame(this, server, false));
+        };
         return null;
     }
 
@@ -100,6 +108,7 @@ final class NeoRpgApp extends Game {
             setScreen(lobby);
             try {
                 old.dispose();
+                useArt(List.of());
                 lobby.report("");
             } catch (UncheckedIOException | IllegalStateException e) {
                 lobby.report("Saving failed: " + e.getMessage());

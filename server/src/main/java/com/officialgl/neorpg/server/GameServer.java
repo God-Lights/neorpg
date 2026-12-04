@@ -2,6 +2,7 @@ package com.officialgl.neorpg.server;
 
 import com.officialgl.neorpg.core.Actions;
 import com.officialgl.neorpg.core.Collision;
+import com.officialgl.neorpg.core.Content;
 import com.officialgl.neorpg.core.GroundItem;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
@@ -21,6 +22,7 @@ import com.officialgl.neorpg.core.net.ClientMessage;
 import com.officialgl.neorpg.core.net.Connection;
 import com.officialgl.neorpg.core.net.Loopback;
 import com.officialgl.neorpg.core.net.ServerMessage;
+import com.officialgl.neorpg.core.packs.Manifest;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -102,6 +104,9 @@ public final class GameServer implements AutoCloseable {
     }
 
     private final WorldStore store;
+    /** The behaviour packs this world runs with, lowest priority first. */
+    private final List<PackCatalog.Pack> packs;
+    private final List<String> packNotes = new ArrayList<>();
     private final WorldStore.Data data;
     private final List<Session> sessions = new CopyOnWriteArrayList<>();
     private long tick;
@@ -123,7 +128,31 @@ public final class GameServer implements AutoCloseable {
     /** The server owns the store from here on and closes it. */
     public GameServer(WorldStore store, long newSeed) throws IOException {
         this.store = store;
-        this.data = store.loadOrCreate(newSeed);
+        List<String> chosen = WorldCatalog.packs(store.folder, Manifest.Type.BEHAVIOR);
+        if (chosen.isEmpty()) {
+            this.packs = List.of();
+        } else {
+            PackCatalog.Result found = new PackCatalog(store.folder.getParent().getParent()).find(Manifest.Type.BEHAVIOR);
+            PackCatalog.Result ordered = PackCatalog.order(found.packs(), chosen);
+            if (!ordered.problems().isEmpty()) {
+                throw new IOException(String.join("; ", ordered.problems()));
+            }
+            if (Content.modified()) {
+                throw new IOException("another world with packs is still open");
+            }
+            try {
+                packNotes.addAll(BehaviorPacks.install(ordered.packs()));
+            } catch (IllegalArgumentException e) {
+                throw new IOException("broken pack: " + e.getMessage(), e);
+            }
+            this.packs = ordered.packs();
+        }
+        try {
+            this.data = store.loadOrCreate(newSeed);
+        } catch (IOException | RuntimeException e) {
+            releasePacks();
+            throw e;
+        }
         this.random = new Random(newSeed);
         seedWheat();
         seedSprings();
@@ -142,6 +171,21 @@ public final class GameServer implements AutoCloseable {
         running = true;
         thread = new Thread(this::loop, "neorpg-server");
         thread.start();
+    }
+
+    public List<PackCatalog.Pack> packs() {
+        return packs;
+    }
+
+    /** Where one pack overrides another. */
+    public List<String> packNotes() {
+        return packNotes;
+    }
+
+    private void releasePacks() {
+        if (packs != null && !packs.isEmpty()) {
+            Content.reset();
+        }
     }
 
     public void setPaused(boolean paused) {
@@ -953,6 +997,8 @@ public final class GameServer implements AutoCloseable {
             save();
         } catch (IOException e) {
             throw new UncheckedIOException("could not save the world", e);
+        } finally {
+            releasePacks();
         }
     }
 }

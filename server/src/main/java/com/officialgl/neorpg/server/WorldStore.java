@@ -105,6 +105,12 @@ public final class WorldStore implements AutoCloseable {
             return read(file);
         } catch (IOException | IllegalArgumentException e) {
             // Never replace a save we cannot read.
+            java.util.regex.Matcher unknown = Pattern.compile("unknown (?:tile|item): ([a-z0-9_]+):")
+                    .matcher(String.valueOf(e.getMessage()));
+            if (unknown.find() && !unknown.group(1).equals("core")) {
+                throw new IOException("this world needs the pack \"" + unknown.group(1)
+                        + "\"; enable it for the world (nothing was changed)", e);
+            }
             throw new IOException("cannot read " + file + " (a previous copy may be in world.dat.bak): "
                     + e.getMessage(), e);
         }

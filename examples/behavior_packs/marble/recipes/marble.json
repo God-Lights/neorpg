@@ -1,0 +1,6 @@
+{
+  "output": "marble:marble",
+  "count": 2,
+  "station": "core:workbench",
+  "inputs": [{ "item": "core:stone", "count": 2 }]
+}

@@ -136,8 +136,7 @@ final class WorldRenderer {
     }
 
     private static Tile floorUnder(Tile object, int z) {
-        if (object == Tile.COAL_ORE || object == Tile.COPPER_ORE || object == Tile.IRON_ORE
-                || object == Tile.MANA_CRYSTAL && z > 0) {
+        if (object.isOre() && z > 0) {
             return Tile.STONE;
         }
         return z == 0 ? Tile.GRASS : Tile.DIRT;

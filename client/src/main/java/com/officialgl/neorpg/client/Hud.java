@@ -30,9 +30,10 @@ final class Hud {
     private static final int HOTBAR_SLOT = 52;
     private static final int SLOT = 44;
     private static final int ROW = 38;
-    private static final Tile[] STATIONS = {null, Tile.WORKBENCH, Tile.CAMPFIRE, Tile.LEAF_PURIFIER,
-            Tile.ADVANCED_PURIFIER};
-    private static final String[] TABS = {"hand", "bench", "fire", "leaf", "advanced"};
+    /** Recipe pages: by hand, then each station that has recipes. */
+    private final Tile[] stations = java.util.stream.Stream.concat(java.util.stream.Stream.of((Tile) null),
+            Recipe.ALL.stream().map(Recipe::station).filter(java.util.Objects::nonNull).distinct())
+            .toArray(Tile[]::new);
     private int tab;
     private static final Color SELECTED = new Color(0.95f, 0.78f, 0.3f, 1f);
     private static final Color FRAME = new Color(0.3f, 0.32f, 0.38f, 0.95f);
@@ -59,10 +60,24 @@ final class Hud {
         this.art = art;
     }
 
+    private static String label(Tile station) {
+        if (station == null) {
+            return "hand";
+        }
+        if (station == Tile.WORKBENCH) {
+            return "bench";
+        }
+        if (station == Tile.CAMPFIRE) {
+            return "fire";
+        }
+        String name = station.shortName().replace("_purifier", "");
+        return name.substring(0, Math.min(9, name.length()));
+    }
+
     /** Opens the recipe page of a station, or the by-hand page for null. */
     void showStation(Tile station) {
-        for (int i = 0; i < STATIONS.length; i++) {
-            if (STATIONS[i] == station) {
+        for (int i = 0; i < stations.length; i++) {
+            if (stations[i] == station) {
                 tab = i;
             }
         }
@@ -159,27 +174,28 @@ final class Hud {
     }
 
     private void recipes(ClientView view, Player player, float left, float top, Mouse mouse) {
-        for (int i = 0; i < STATIONS.length; i++) {
-            float x = left + i * 88;
-            boolean near = Recipe.stationNear(view.world(), player, STATIONS[i]);
+        for (int i = 0; i < stations.length; i++) {
+            float wide = Math.min(88, 440f / stations.length);
+            float x = left + i * wide;
+            boolean near = Recipe.stationNear(view.world(), player, stations[i]);
             batch.setColor(i == tab ? SELECTED : FRAME);
-            batch.draw(art.white, x, top + 4, 86, 24);
+            batch.draw(art.white, x, top + 4, wide - 2, 24);
             batch.setColor(Color.WHITE);
             font.setColor(i == tab ? Color.BLACK : near ? Color.WHITE : Color.GRAY);
-            font.draw(batch, TABS[i], x, top + 21, 86, Align.center, false);
+            font.draw(batch, label(stations[i]), x, top + 21, wide - 2, Align.center, false);
             font.setColor(Color.WHITE);
-            if (mouse.click() && mouse.in(x, top + 4, 86, 24)) {
+            if (mouse.click() && mouse.in(x, top + 4, wide - 2, 24)) {
                 tab = i;
             }
         }
-        boolean near = Recipe.stationNear(view.world(), player, STATIONS[tab]);
+        boolean near = Recipe.stationNear(view.world(), player, stations[tab]);
         if (!near) {
-            font.draw(batch, "stand near a " + STATIONS[tab].shortName().replace('_', ' ') + " to use these",
+            font.draw(batch, "stand near a " + stations[tab].shortName().replace('_', ' ') + " to use these",
                     left, top - 6);
         }
         float y = top - 24 - ROW;
         for (Recipe recipe : Recipe.ALL) {
-            if (recipe.station() != STATIONS[tab]) {
+            if (recipe.station() != stations[tab]) {
                 continue;
             }
             boolean ready = near

@@ -2,6 +2,7 @@ package com.officialgl.neorpg.server;
 
 import com.officialgl.neorpg.core.Actions;
 import com.officialgl.neorpg.core.ClientView;
+import com.officialgl.neorpg.core.Content;
 import com.officialgl.neorpg.core.GroundItem;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
@@ -53,6 +54,7 @@ public final class SelfTest {
             generationUnchanged();
             fourthSave(home);
             packFinding(home.resolve("packhome"));
+            behaviorPacks(home.resolve("behave"));
             lobbyWorlds(home.resolve("lobby"));
             pausing(home);
             springs(home);
@@ -751,6 +753,118 @@ public final class SelfTest {
         // The example pack in the repository must stay valid.
         PackCatalog.Result examples = new PackCatalog(Path.of("../examples")).find(Manifest.Type.RESOURCE);
         check(examples.problems().isEmpty() && examples.packs().size() == 1, "example resource pack " + examples.problems());
+    }
+
+    private static void put(Path file, String text) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, text);
+    }
+
+    private static void copyTree(Path from, Path to) throws IOException {
+        try (Stream<Path> paths = Files.walk(from)) {
+            for (Path path : paths.toList()) {
+                Path target = to.resolve(from.relativize(path).toString());
+                if (Files.isDirectory(path)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.copy(path, target);
+                }
+            }
+        }
+    }
+
+    private static void behaviorPacks(Path home) throws IOException {
+        int tiles = Tile.values().length;
+        int recipes = Recipe.ALL.size();
+        copyTree(Path.of("../examples/behavior_packs/marble"), home.resolve("behavior_packs/marble"));
+        WorldCatalog catalog = new WorldCatalog(home);
+        WorldCatalog.Entry world = catalog.create("Marbled", "5");
+        catalog.setPacks(world.folder(), Manifest.Type.BEHAVIOR, List.of("marble"));
+        GameServer server = new GameServer(WorldStore.open(home, world.folder()), world.seed());
+        server.setNaturalSpawns(false);
+        Tile marble = Tile.byId("marble:marble");
+        Item block = Item.byId("marble:marble");
+        check(marble.isStation() == false && block.places == marble && Recipe.byId("marble:marble") != null,
+                "pack content registered");
+        server.give("local", Item.WORKBENCH, 1); // slot 4
+        server.give("local", Item.STONE, 2);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.SelectSlot(4));
+        view.send(new ClientMessage.PlaceTile(46, 46, 0));
+        view.send(new ClientMessage.Craft("marble:marble"));
+        ticks(server, view, 1);
+        check(view.inventory().count(block) == 2 && view.inventory().count(Item.STONE) == 0, "crafted");
+        int slot = view.inventory().ids().indexOf("marble:marble");
+        view.send(new ClientMessage.SelectSlot(slot));
+        view.send(new ClientMessage.PlaceTile(47, 46, 0));
+        ticks(server, view, 1);
+        check(view.world().get(47, 46, 0) == marble, "placed");
+        view.send(new ClientMessage.SelectSlot(0));
+        mine(server, view, 47, 46, 0);
+        ticks(server, view, 40);
+        check(total(view, block) == 2, "drops itself");
+        view.send(new ClientMessage.SelectSlot(view.inventory().ids().indexOf("marble:marble")));
+        view.send(new ClientMessage.PlaceTile(47, 46, 0));
+        ticks(server, view, 1);
+        server.close();
+        check(Tile.values().length == tiles && Recipe.ALL.size() == recipes && Content.findTile("marble:marble") == null,
+                "content goes back after the world closes");
+
+        GameServer again = new GameServer(WorldStore.open(home, world.folder()), 1);
+        check(again.packs().size() == 1, "reopened with the pack");
+        ClientView back = new ClientView(again.connect());
+        back.send(new ClientMessage.Join("local"));
+        ticks(again, back, 1);
+        check(back.world().get(47, 46, 0) == Tile.byId("marble:marble"), "block kept");
+        again.close();
+
+        Path file = home.resolve("worlds").resolve(world.folder()).resolve("world.dat");
+        byte[] saved = Files.readAllBytes(file);
+        catalog.setPacks(world.folder(), Manifest.Type.BEHAVIOR, List.of());
+        try (WorldStore store = WorldStore.open(home, world.folder())) {
+            new GameServer(store, 1);
+            check(false, "must refuse without the pack");
+        } catch (IOException e) {
+            check(e.getMessage().contains("needs the pack \"marble\""), e.getMessage());
+        }
+        check(Arrays.equals(saved, Files.readAllBytes(file)), "save untouched");
+
+        // Overrides of built-in things apply, and are undone.
+        put(home.resolve("behavior_packs/soft/manifest.json"), manifest("soft", "behavior", ""));
+        put(home.resolve("behavior_packs/soft/tiles/stone.json"), "{\"id\": \"core:stone\", \"hardness\": 0.1}");
+        put(home.resolve("behavior_packs/soft/mobs/boar.json"),
+                "{\"id\": \"core:boar\", \"health\": 3, \"drops\": [{\"item\": \"core:bread\"}]}");
+        PackCatalog.Result found = new PackCatalog(home).find(Manifest.Type.BEHAVIOR);
+        BehaviorPacks.install(found.packs());
+        check(Tile.STONE.hardness() == 0.1f && Tile.STONE.minedWith() == Tool.PICKAXE
+                && MobType.BOAR.health == 3 && MobType.BOAR.drops.get(0).item() == Item.BREAD, "overrides");
+        Content.reset();
+        check(Tile.STONE.hardness() == 1.8f && MobType.BOAR.health == 10, "overrides undone");
+
+        for (String[] bad : new String[][] {
+                {"tiles/x.json", "{\"hardness\": 1}"},
+                {"tiles/x.json", "{\"hardness\": 1, \"texture\": \"../evil\"}"},
+                {"tiles/x.json", "{\"hardness\": 1, \"texture\": \"x\", \"typo\": 1}"},
+                {"tiles/x.json", "{\"hardness\": 1, \"texture\": \"x\", \"drops\": [{\"item\": \"bad:none\"}]}"},
+                {"items/x.json", "{\"id\": \"other:thing\", \"texture\": \"x\"}"},
+                {"recipes/x.json", "{\"output\": \"core:bread\", \"inputs\": []}"},
+                {"mobs/x.json", "{\"health\": -1, \"speed\": 1, \"texture\": \"x\"}"}}) {
+            Path root = home.resolve("broken");
+            if (Files.exists(root)) {
+                try (Stream<Path> paths = Files.walk(root)) {
+                    paths.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+                }
+            }
+            put(root.resolve("behavior_packs/bad/manifest.json"), manifest("bad", "behavior", ""));
+            put(root.resolve("behavior_packs/bad/" + bad[0]), bad[1]);
+            try {
+                BehaviorPacks.install(new PackCatalog(root).find(Manifest.Type.BEHAVIOR).packs());
+                check(false, "should refuse " + bad[1]);
+            } catch (IllegalArgumentException e) {
+                check(!Content.modified() && Tile.values().length == tiles, "nothing left behind: " + e.getMessage());
+            }
+        }
     }
 
     private static void shaking(Path home) throws IOException {

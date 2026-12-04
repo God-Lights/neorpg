@@ -1,5 +1,6 @@
 package com.officialgl.neorpg.server;
 
+import com.officialgl.neorpg.core.packs.Manifest;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -54,12 +55,7 @@ public final class WorldCatalog {
     }
 
     private static Entry entry(Path folder, long played) throws IOException {
-        Properties level = new Properties();
-        if (Files.exists(folder.resolve(LEVEL))) {
-            try (Reader reader = Files.newBufferedReader(folder.resolve(LEVEL), StandardCharsets.UTF_8)) {
-                level.load(reader);
-            }
-        }
+        Properties level = level(folder);
         String id = folder.getFileName().toString();
         long seed;
         try {
@@ -106,6 +102,36 @@ public final class WorldCatalog {
             level.store(writer, "NEORPG world");
         }
         return new Entry(id, name, seed, System.currentTimeMillis());
+    }
+
+    /** The packs of a type switched on for a world, lowest priority first. */
+    public static List<String> packs(Path folder, Manifest.Type type) throws IOException {
+        List<String> ids = new ArrayList<>();
+        for (String id : level(folder).getProperty(type.folder, "").split(",")) {
+            if (!id.isBlank()) {
+                ids.add(id.strip());
+            }
+        }
+        return ids;
+    }
+
+    public void setPacks(String world, Manifest.Type type, List<String> ids) throws IOException {
+        Path folder = home.resolve("worlds").resolve(world);
+        Properties level = level(folder);
+        level.setProperty(type.folder, String.join(",", ids));
+        try (Writer writer = Files.newBufferedWriter(folder.resolve(LEVEL), StandardCharsets.UTF_8)) {
+            level.store(writer, "NEORPG world");
+        }
+    }
+
+    private static Properties level(Path folder) throws IOException {
+        Properties level = new Properties();
+        if (Files.exists(folder.resolve(LEVEL))) {
+            try (Reader reader = Files.newBufferedReader(folder.resolve(LEVEL), StandardCharsets.UTF_8)) {
+                level.load(reader);
+            }
+        }
+        return level;
     }
 
     /** Removes a world for good. Refused while some game has it open. */
