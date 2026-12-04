@@ -2,13 +2,16 @@ package com.officialgl.neorpg.core;
 
 import java.util.List;
 
-/** Kept as plain data so behaviour packs can supply the list in M2. */
-/** @param station the block that must be near, or null to craft by hand */
+/**
+ * Making one thing from others. Behaviour packs add to the list.
+ *
+ * @param station the block that must be near, or null to craft by hand
+ */
 public record Recipe(String id, Item output, int count, List<Item.Stack> inputs, Tile station) {
     /** How far from a station its recipes still work, in tiles. */
     public static final float STATION_RANGE = 3.5f;
 
-    public static final List<Recipe> ALL = List.of(
+    private static final List<Recipe> CORE = List.of(
             hand(Item.PLANKS, 4, in(Item.WOOD, 1)),
             hand(Item.WORKBENCH, 1, in(Item.PLANKS, 8)),
             hand(Item.BOTTLE, 1, in(Item.PLANKS, 3)),
@@ -28,6 +31,14 @@ public record Recipe(String id, Item output, int count, List<Item.Stack> inputs,
             at(Tile.CAMPFIRE, Item.BROTH, 1, in(Item.BONE, 1), in(Item.DIRTY_WATER, 1)),
             at(Tile.LEAF_PURIFIER, Item.CLEAN_WATER, 1, in(Item.DIRTY_WATER, 1), in(Item.LEAVES, 2)),
             at(Tile.ADVANCED_PURIFIER, Item.PURE_WATER, 3, in(Item.DIRTY_WATER, 3)));
+
+    /** Core recipes plus whatever the open world's packs add. */
+    public static final List<Recipe> ALL = new java.util.concurrent.CopyOnWriteArrayList<>(CORE);
+
+    static void reset() {
+        ALL.clear();
+        ALL.addAll(CORE);
+    }
 
     private static Item.Stack in(Item item, int count) {
         return new Item.Stack(item, count);

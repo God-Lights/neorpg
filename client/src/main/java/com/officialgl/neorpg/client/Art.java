@@ -14,8 +14,9 @@ import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.Tool;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 /** Textures from packs/core, replaced by whatever the enabled packs provide. */
@@ -39,15 +40,15 @@ final class Art implements Disposable {
 
     private final List<Texture> loaded = new ArrayList<>();
     /** Full-tile textures: a horizontal strip of variants. */
-    private final EnumMap<Tile, TextureRegion[]> ground = new EnumMap<>(Tile.class);
+    private final Map<Tile, TextureRegion[]> ground = new HashMap<>();
     /** Transparent things drawn on top of a floor, anchored at the bottom centre. */
-    private final EnumMap<Tile, TextureRegion> objects = new EnumMap<>(Tile.class);
+    private final Map<Tile, TextureRegion> objects = new HashMap<>();
     final List<Skin> skins = new ArrayList<>();
     final List<ToolArt> tools = new ArrayList<>();
-    private final EnumMap<Item, TextureRegion> itemArt = new EnumMap<>(Item.class);
+    private final Map<Item, TextureRegion> itemArt = new HashMap<>();
     final TextureRegion white;
     final TextureRegion[] cracks;
-    private final EnumMap<MobType, MobArt> mobs = new EnumMap<>(MobType.class);
+    private final Map<MobType, MobArt> mobs = new HashMap<>();
     /** side faces right. */
     record MobArt(TextureRegion front, TextureRegion side, TextureRegion back) {
     }
@@ -70,8 +71,9 @@ final class Art implements Disposable {
 
         for (Tile tile : Tile.values()) {
             // Whichever pack is highest decides whether a tile is a floor or an object on one.
-            String floor = "textures/tiles/" + tile.shortName() + ".png";
-            Path file = files.find(floor, "textures/objects/" + tile.shortName() + ".png");
+            String name = tile.def().texture();
+            String floor = "textures/tiles/" + name + ".png";
+            Path file = files.find(floor, "textures/objects/" + name + ".png");
             if (file != null && file.getParent().getFileName().toString().equals("tiles")) {
                 TextureRegion whole = load(file);
                 if (whole.getRegionWidth() % TILE != 0 || whole.getRegionHeight() != TILE) {
@@ -80,7 +82,7 @@ final class Art implements Disposable {
                 }
                 ground.put(tile, whole.split(TILE, TILE)[0]);
             } else {
-                objects.put(tile, load("textures/objects/" + tile.shortName() + ".png"));
+                objects.put(tile, load("textures/objects/" + name + ".png"));
             }
         }
         Properties data = files.merged("skins.properties", "skins");
@@ -92,13 +94,13 @@ final class Art implements Disposable {
             }
         }
         for (Item item : Item.values()) {
-            Path own = files.find("textures/items/" + item.shortName() + ".png");
+            Path own = files.find("textures/items/" + item.def().texture() + ".png");
             if (own != null) {
                 itemArt.put(item, load(own));
             }
         }
         for (MobType type : MobType.values()) {
-            String path = "textures/mobs/" + type.shortName();
+            String path = "textures/mobs/" + type.def().texture();
             mobs.put(type, new MobArt(load(path + "_front.png"), load(path + "_side.png"), load(path + "_back.png")));
         }
         TextureRegion strip = load("textures/effects/crack.png");
@@ -216,7 +218,7 @@ final class Art implements Disposable {
         if (item.places != null) {
             return icon(item.places);
         }
-        return item == Item.COAL ? icon(Tile.COAL_ORE) : icon(Tile.byId(item.id));
+        return item.def().looksLike() == null ? white : icon(Tile.byId(item.def().looksLike()));
     }
 
     @Override

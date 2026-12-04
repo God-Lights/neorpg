@@ -466,8 +466,12 @@ public final class GameServer implements AutoCloseable {
                 int x = (int) Math.floor(player.x() + Math.cos(angle) * distance);
                 int y = (int) Math.floor(player.y() + Math.sin(angle) * distance);
                 Tile floor = world.get(x, y, player.z());
-                MobType type = player.z() == 0 ? MobType.BOAR
-                        : player.z() >= 3 && random.nextBoolean() ? MobType.SKELETON : MobType.SLIME;
+                int depth = player.z();
+                List<MobType> natives = java.util.Arrays.stream(MobType.values()).filter(t -> t.livesAt(depth)).toList();
+                if (natives.isEmpty()) {
+                    break;
+                }
+                MobType type = natives.get(natives.size() == 1 ? 0 : random.nextInt(natives.size()));
                 boolean unseen = players.stream().noneMatch(p -> p.z() == player.z()
                         && Math.hypot(p.x() - x, p.y() - y) < 10);
                 if ((floor == Tile.GRASS || floor == Tile.DIRT) && unseen

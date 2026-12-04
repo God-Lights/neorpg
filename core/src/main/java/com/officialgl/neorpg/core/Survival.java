@@ -48,7 +48,7 @@ public final class Survival {
         }
         Inventory result = player.inventory.copy();
         result.takeOne(slot);
-        if (food.returns() != null && !result.add(food.returns(), 1)) {
+        if (food.returns() != null && !result.add(Item.byId(food.returns()), 1)) {
             return false;
         }
         player.inventory.copyFrom(result);
@@ -70,7 +70,7 @@ public final class Survival {
         return Math.clamp(value, 0, MAX);
     }
 
-    /** @param returns the empty container handed back, or null */
-    public record Food(float hunger, float thirst, float heal, float risk, float sickness, Item returns) {
+    /** @param returns the id of the empty container handed back, or null */
+    public record Food(float hunger, float thirst, float heal, float risk, float sickness, String returns) {
     }
 }

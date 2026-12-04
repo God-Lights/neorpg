@@ -3,95 +3,125 @@ package com.officialgl.neorpg.core;
 import java.util.List;
 
 /** Anything that fits in an inventory slot. The id is what gets saved and sent. */
-public enum Item {
-    PICKAXE("core:pickaxe", Tool.PICKAXE),
-    SWORD("core:sword", Tool.SWORD),
-    AXE("core:axe", Tool.AXE),
-    SHOVEL("core:shovel", Tool.SHOVEL),
-    DIRT("core:dirt", Tile.DIRT),
-    COBBLE("core:cobble", Tile.COBBLE),
-    PLANKS("core:planks", Tile.PLANKS),
-    WALL("core:wall", Tile.WALL),
-    STONE_BRICK("core:stone_brick", Tile.STONE_BRICK),
-    METAL("core:metal", Tile.METAL),
-    RUNE("core:rune", Tile.RUNE),
-    GEAR_BLOCK("core:gear_block", Tile.GEAR_BLOCK),
-    STONE("core:stone", Tile.STONE),
-    WORKBENCH("core:workbench", Tile.WORKBENCH),
-    CHEST("core:chest", Tile.CHEST),
-    CAMPFIRE("core:campfire", Tile.CAMPFIRE),
-    LEAF_PURIFIER("core:leaf_purifier", Tile.LEAF_PURIFIER),
-    ADVANCED_PURIFIER("core:advanced_purifier", Tile.ADVANCED_PURIFIER),
-    LEAVES("core:leaves"),
-    WHEAT("core:wheat"),
-    APPLE("core:apple"),
-    BREAD("core:bread"),
-    RAW_MEAT("core:raw_meat"),
-    COOKED_MEAT("core:cooked_meat"),
-    BROTH("core:broth"),
-    HIDE("core:hide"),
-    SLIME_GEL("core:slime_gel"),
-    BONE("core:bone"),
-    BOTTLE("core:bottle"),
-    DIRTY_WATER("core:dirty_water"),
-    CLEAN_WATER("core:clean_water"),
-    PURE_WATER("core:pure_water"),
-    WOOD("core:wood"),
-    COAL("core:coal"),
-    COPPER_ORE("core:copper_ore"),
-    IRON_ORE("core:iron_ore"),
-    MANA_CRYSTAL("core:mana_crystal"),
-    MUSHROOM("core:mushroom");
+public final class Item extends Registry.Entry<Item.Def> {
+    /**
+     * @param places the id of the block it puts down, or null
+     * @param food what eating or drinking it does, or null
+     * @param texture file name under textures/items
+     * @param looksLike the id of a tile to draw if there is no item texture
+     */
+    public record Def(String places, Tool tool, Survival.Food food, String texture, String looksLike) {
+    }
+
+    static final Registry<Item, Def> REGISTRY = new Registry<>("item");
 
     public static final int MAX_STACK = 999;
 
+    public static final Item PICKAXE = tool("pickaxe", Tool.PICKAXE);
+    public static final Item SWORD = tool("sword", Tool.SWORD);
+    public static final Item AXE = tool("axe", Tool.AXE);
+    public static final Item SHOVEL = tool("shovel", Tool.SHOVEL);
+    public static final Item DIRT = block("dirt");
+    public static final Item COBBLE = block("cobble");
+    public static final Item PLANKS = block("planks");
+    public static final Item WALL = block("wall");
+    public static final Item STONE_BRICK = block("stone_brick");
+    public static final Item METAL = block("metal");
+    public static final Item RUNE = block("rune");
+    public static final Item GEAR_BLOCK = block("gear_block");
+    public static final Item STONE = block("stone");
+    public static final Item WORKBENCH = block("workbench");
+    public static final Item CHEST = block("chest");
+    public static final Item CAMPFIRE = block("campfire");
+    public static final Item LEAF_PURIFIER = block("leaf_purifier");
+    public static final Item ADVANCED_PURIFIER = block("advanced_purifier");
+    public static final Item LEAVES = plain("leaves", null);
+    public static final Item WHEAT = plain("wheat", null);
+    public static final Item APPLE = plain("apple", food(3, 1, 0, 0, 0, null));
+    public static final Item BREAD = plain("bread", food(7, 0, 0, 0, 0, null));
+    public static final Item RAW_MEAT = plain("raw_meat", food(3, 0, 0, 0.3f, 3, null));
+    public static final Item COOKED_MEAT = plain("cooked_meat", food(8, 0, 0, 0, 0, null));
+    public static final Item BROTH = plain("broth", food(4, 6, 0, 0, 0, "core:bottle"));
+    public static final Item HIDE = plain("hide", null);
+    public static final Item SLIME_GEL = plain("slime_gel", null);
+    public static final Item BONE = plain("bone", null);
+    public static final Item BOTTLE = plain("bottle", null);
+    public static final Item DIRTY_WATER = plain("dirty_water", food(0, 4, 0, 0.35f, 3, "core:bottle"));
+    public static final Item CLEAN_WATER = plain("clean_water", food(0, 8, 0, 0, 0, "core:bottle"));
+    public static final Item PURE_WATER = plain("pure_water", food(0, 12, 2, 0, 0, "core:bottle"));
+    public static final Item WOOD = plain("wood", null);
+    public static final Item COAL = register("coal", new Def(null, null, null, "coal", "core:coal_ore"));
+    public static final Item COPPER_ORE = plain("copper_ore", null);
+    public static final Item IRON_ORE = plain("iron_ore", null);
+    public static final Item MANA_CRYSTAL = plain("mana_crystal", null);
+    public static final Item MUSHROOM = plain("mushroom", food(2, 0, 0, 0, 0, null));
+
+    static {
+        REGISTRY.sealCore();
+    }
+
     public final String id;
+    // Copied from the definition for quick reading; only the registry writes them.
     /** The block this puts down, or null. */
-    public final Tile places;
+    public Tile places;
     /** The tool this is, or null. */
-    public final Tool tool;
+    public Tool tool;
 
-    Item(String id) {
-        this(id, null, null);
-    }
-
-    Item(String id, Tile places) {
-        this(id, places, null);
-    }
-
-    Item(String id, Tool tool) {
-        this(id, null, tool);
-    }
-
-    Item(String id, Tile places, Tool tool) {
+    Item(String id, Def def) {
+        super(def);
         this.id = id;
-        this.places = places;
-        this.tool = tool;
+    }
+
+    private static Item register(String name, Def def) {
+        return REGISTRY.add(new Item("core:" + name, def));
+    }
+
+    private static Item tool(String name, Tool tool) {
+        return register(name, new Def(null, tool, null, name, null));
+    }
+
+    private static Item block(String name) {
+        return register(name, new Def("core:" + name, null, null, name, "core:" + name));
+    }
+
+    private static Item plain(String name, Survival.Food food) {
+        return register(name, new Def(null, null, food, name, "core:" + name));
+    }
+
+    private static Survival.Food food(float hunger, float thirst, float heal, float risk, float sickness,
+            String returns) {
+        return new Survival.Food(hunger, thirst, heal, risk, sickness, returns);
+    }
+
+    @Override
+    String key() {
+        return id;
+    }
+
+    @Override
+    void apply(Def def) {
+        places = def.places() == null ? null : Tile.byId(def.places());
+        tool = def.tool();
+    }
+
+    public Def def() {
+        return def;
     }
 
     /** What eating or drinking this does, or null if it is neither food nor drink. */
     public Survival.Food food() {
-        return switch (this) {
-            case APPLE -> new Survival.Food(3, 1, 0, 0, 0, null);
-            case MUSHROOM -> new Survival.Food(2, 0, 0, 0, 0, null);
-            case BREAD -> new Survival.Food(7, 0, 0, 0, 0, null);
-            case RAW_MEAT -> new Survival.Food(3, 0, 0, 0.3f, 3, null);
-            case COOKED_MEAT -> new Survival.Food(8, 0, 0, 0, 0, null);
-            case BROTH -> new Survival.Food(4, 6, 0, 0, 0, BOTTLE);
-            case DIRTY_WATER -> new Survival.Food(0, 4, 0, 0.35f, 3, BOTTLE);
-            case CLEAN_WATER -> new Survival.Food(0, 8, 0, 0, 0, BOTTLE);
-            case PURE_WATER -> new Survival.Food(0, 12, 2, 0, 0, BOTTLE);
-            default -> null;
-        };
+        return def.food();
     }
 
     /** Everything mining a tile gives. */
     public static List<Stack> dropsOf(Tile tile) {
-        Stack main = dropOf(tile);
-        if (tile == Tile.TREE) {
-            return List.of(main, new Stack(LEAVES, 2));
-        }
-        return main == null ? List.of() : List.of(main);
+        return tile.def().drops().stream().map(drop -> new Stack(byId(drop.item()), drop.count())).toList();
+    }
+
+    /** The main thing mining a tile gives, or null for nothing. */
+    public static Stack dropOf(Tile tile) {
+        List<Stack> all = dropsOf(tile);
+        return all.isEmpty() ? null : all.get(0);
     }
 
     public int maxStack() {
@@ -102,41 +132,17 @@ public enum Item {
         return id.substring(id.indexOf(':') + 1);
     }
 
-    public static Item byId(String id) {
-        for (Item item : values()) {
-            if (item.id.equals(id)) {
-                return item;
-            }
-        }
-        throw new IllegalArgumentException("unknown item: " + id);
+    public static Item[] values() {
+        return REGISTRY.list().toArray(Item[]::new);
     }
 
-    /** What mining a tile gives, or null for nothing. */
-    public static Stack dropOf(Tile tile) {
-        return switch (tile) {
-            case GRASS, DIRT -> new Stack(DIRT, 1);
-            case TREE -> new Stack(WOOD, 3);
-            case COAL_ORE -> new Stack(COAL, 1);
-            case COPPER_ORE -> new Stack(COPPER_ORE, 1);
-            case IRON_ORE -> new Stack(IRON_ORE, 1);
-            case MANA_CRYSTAL -> new Stack(MANA_CRYSTAL, 1);
-            case MUSHROOM -> new Stack(MUSHROOM, 1);
-            case COBBLE -> new Stack(COBBLE, 1);
-            case PLANKS -> new Stack(PLANKS, 1);
-            case WALL -> new Stack(WALL, 1);
-            case STONE_BRICK -> new Stack(STONE_BRICK, 1);
-            case METAL -> new Stack(METAL, 1);
-            case RUNE -> new Stack(RUNE, 1);
-            case GEAR_BLOCK -> new Stack(GEAR_BLOCK, 1);
-            case STONE -> new Stack(STONE, 1);
-            case WORKBENCH -> new Stack(WORKBENCH, 1);
-            case CHEST -> new Stack(CHEST, 1);
-            case WHEAT -> new Stack(WHEAT, 1);
-            case CAMPFIRE -> new Stack(CAMPFIRE, 1);
-            case LEAF_PURIFIER -> new Stack(LEAF_PURIFIER, 1);
-            case ADVANCED_PURIFIER -> new Stack(ADVANCED_PURIFIER, 1);
-            case WATER, LADDER -> null;
-        };
+    public static Item byId(String id) {
+        return REGISTRY.get(id);
+    }
+
+    @Override
+    public String toString() {
+        return id;
     }
 
     public record Stack(Item item, int count) {

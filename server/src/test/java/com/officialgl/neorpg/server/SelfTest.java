@@ -944,7 +944,7 @@ public final class SelfTest {
     private static void packFiles() throws IOException {
         Path pack = Path.of("../packs/core");
         for (Tile tile : Tile.values()) {
-            String file = tile.shortName() + ".png";
+            String file = tile.def().texture() + ".png";
             check(Files.exists(pack.resolve("textures/tiles/" + file))
                     || Files.exists(pack.resolve("textures/objects/" + file)), "texture for " + tile.id);
         }
@@ -965,7 +965,7 @@ public final class SelfTest {
         }
         for (Item item : Item.values()) {
             if (item.tool == null) {
-                String own = item == Item.COAL ? "coal_ore" : item.shortName();
+                String own = item == Item.COAL ? "coal_ore" : item.def().texture();
                 check(Files.exists(pack.resolve("textures/items/" + own + ".png"))
                         || Files.exists(pack.resolve("textures/tiles/" + own + ".png"))
                         || Files.exists(pack.resolve("textures/objects/" + own + ".png")), "picture for " + item);
