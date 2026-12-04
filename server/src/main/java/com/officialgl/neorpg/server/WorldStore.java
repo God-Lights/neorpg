@@ -1,5 +1,6 @@
 package com.officialgl.neorpg.server;
 
+import com.officialgl.neorpg.core.GroundItem;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
@@ -32,11 +33,16 @@ import java.util.zip.GZIPOutputStream;
 /** One world folder: worlds/NAME/world.dat. Holds a lock so only one server uses it. */
 public final class WorldStore implements AutoCloseable {
     private static final int MAGIC = 0x4E525047; // "NRPG"
-    /** 1: resource counts only. 2: inventory slots and chests. 3: health, hunger and thirst. */
-    private static final int VERSION = 3;
+    /** 1: resource counts. 2: inventory and chests. 3: health, hunger, thirst. 4: items on the ground. */
+    private static final int VERSION = 4;
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
-    public record Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests) {
+    public record Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests,
+            List<GroundItem> ground) {
+        public Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests) {
+            this(seed, world, players, chests, new ArrayList<>());
+        }
+
         public Data(long seed, World world, Map<String, Player> players) {
             this(seed, world, players, new LinkedHashMap<>());
         }
@@ -162,10 +168,19 @@ public final class WorldStore implements AutoCloseable {
                     chests.put(pos, chest);
                 }
             }
+            List<GroundItem> ground = new ArrayList<>();
+            if (version >= 4) {
+                int total = in.readInt();
+                for (int i = 0; i < total; i++) {
+                    Item item = Item.byId(in.readUTF());
+                    ground.add(new GroundItem(i + 1, item, in.readInt(), in.readFloat(), in.readFloat(),
+                            in.readInt(), in.readInt(), 0));
+                }
+            }
             if (in.read() != -1) {
                 throw new IOException("unexpected data at end of save");
             }
-            return new Data(seed, world, players, chests);
+            return new Data(seed, world, players, chests, ground);
         }
     }
 
@@ -271,6 +286,15 @@ public final class WorldStore implements AutoCloseable {
             out.writeInt(entry.getKey().y());
             out.writeInt(entry.getKey().z());
             writeSlots(out, entry.getValue());
+        }
+        out.writeInt(data.ground().size());
+        for (GroundItem item : data.ground()) {
+            out.writeUTF(item.item.id);
+            out.writeInt(item.count);
+            out.writeFloat(item.x);
+            out.writeFloat(item.y);
+            out.writeInt(item.z);
+            out.writeInt(item.age);
         }
     }
 

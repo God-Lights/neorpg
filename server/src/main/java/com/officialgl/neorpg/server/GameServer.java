@@ -1,6 +1,8 @@
 package com.officialgl.neorpg.server;
 
 import com.officialgl.neorpg.core.Actions;
+import com.officialgl.neorpg.core.Collision;
+import com.officialgl.neorpg.core.GroundItem;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Mob;
@@ -47,6 +49,9 @@ public final class GameServer implements AutoCloseable {
     private static final float FORGET = 36;
     private static final int SURFACE_MOBS = 4;
     private static final int CAVE_MOBS = 5;
+    private static final int ITEMS_SENT_EVERY = 6;
+    private static final int MOST_ON_GROUND = 600;
+    private static final float MERGE_RANGE = 0.6f;
     private static final Pattern PLAYER_ID = Pattern.compile("[A-Za-z0-9_-]{1,32}");
 
     private static final class Session {
@@ -97,6 +102,7 @@ public final class GameServer implements AutoCloseable {
     /** Creatures are not saved: they come and go around players. */
     private final List<Mob> mobs = new ArrayList<>();
     private int nextMob = 1;
+    private int nextItem = 1;
     private boolean naturalSpawns = true;
     private boolean dirty;
     private volatile boolean running;
@@ -110,6 +116,7 @@ public final class GameServer implements AutoCloseable {
         this.data = store.loadOrCreate(newSeed);
         this.random = new Random(newSeed);
         seedWheat();
+        nextItem = data.ground().stream().mapToInt(item -> item.id).max().orElse(0) + 1;
         // A new world is written straight away, so a bad disk shows up at start.
         store.save(data);
     }
@@ -182,6 +189,7 @@ public final class GameServer implements AutoCloseable {
         if (tick % MOBS_SENT_EVERY == 0) {
             sendMobs();
         }
+        tickGroundItems();
         if (tick % WHEAT_EVERY == 0) {
             regrow();
         }
@@ -254,6 +262,7 @@ public final class GameServer implements AutoCloseable {
                 if (target.walkable) {
                     session.job = null;
                     publish(session, Actions.changeLayer(world, player, c.dz(), session.tool()));
+                    spill(player, player.x(), player.y());
                 } else {
                     Pos pos = new Pos((int) Math.floor(player.x()), (int) Math.floor(player.y()), player.z());
                     start(session, new Job(pos, c.dz(), target, session.selected));
@@ -278,6 +287,7 @@ public final class GameServer implements AutoCloseable {
             }
             case ClientMessage.FillBottle f -> fill(session, f.x(), f.y(), f.z());
             case ClientMessage.DrinkWater d -> drink(session, d.x(), d.y(), d.z());
+            case ClientMessage.DropItem d -> throwAway(session, d);
             case ClientMessage.Craft c -> {
                 Recipe recipe = Recipe.byId(c.recipeId());
                 if (recipe != null && recipe.craft(world, player)) {
@@ -346,9 +356,14 @@ public final class GameServer implements AutoCloseable {
                 : Actions.breakTile(data.world(), player, players(), job.pos.x(), job.pos.y(), job.pos.z(),
                         session.tool());
         if (job.dz == 0 && job.tile == Tile.TREE && !changes.isEmpty() && random.nextFloat() < APPLE_CHANCE) {
-            player.inventory.add(Item.APPLE, 1);
+            Actions.collect(player, List.of(new Item.Stack(Item.APPLE, 1)));
         }
         publish(session, changes);
+        if (job.dz == 0) {
+            spill(player, job.pos.x() + 0.5f, job.pos.y() + 0.5f);
+        } else {
+            spill(player, player.x(), player.y());
+        }
     }
 
     private void fill(Session session, int x, int y, int z) {
@@ -449,11 +464,9 @@ public final class GameServer implements AutoCloseable {
             session.struckAt = tick;
             if (mob.strike(Mob.damageOf(session.tool()), player)) {
                 mobs.remove(mob);
-                if (Actions.give(player.inventory, mob.type.drops)) {
-                    contentsChanged(session);
-                } else {
-                    session.connection.send(new ServerMessage.Notice("Inventory full: the drops were lost."));
-                }
+                Actions.collect(player, mob.type.drops);
+                spill(player, mob.x(), mob.y());
+                contentsChanged(session);
             }
             return;
         }
@@ -469,6 +482,95 @@ public final class GameServer implements AutoCloseable {
                     .filter(m -> near(m, player, NEARBY))
                     .map(m -> new ServerMessage.MobState(m.id, m.type.id, m.x(), m.y(), m.health(), m.hurt()))
                     .toList()));
+        }
+    }
+
+    /** Drops what did not fit at the given spot. */
+    private void spill(Player player, float x, float y) {
+        for (Item.Stack stack : player.spill) {
+            drop(stack.item(), stack.count(), x, y, player.z(), GroundItem.FALL_DELAY);
+        }
+        player.spill.clear();
+    }
+
+    private GroundItem drop(Item item, int count, float x, float y, int z, int delay) {
+        dirty = true;
+        for (GroundItem near : data.ground()) {
+            if (near.item == item && near.z == z && near.count + count <= item.maxStack()
+                    && Math.hypot(near.x - x, near.y - y) <= MERGE_RANGE) {
+                near.count += count;
+                near.age = 0;
+                near.delay = Math.max(near.delay, delay);
+                return near;
+            }
+        }
+        if (data.ground().size() >= MOST_ON_GROUND) {
+            data.ground().remove(0); // the oldest makes room
+        }
+        GroundItem fresh = new GroundItem(nextItem++, item, count, x, y, z, 0, delay);
+        data.ground().add(fresh);
+        return fresh;
+    }
+
+    private void throwAway(Session session, ClientMessage.DropItem request) {
+        Inventory from = container(session, request.container());
+        Item.Stack stack = from == null ? null : from.get(request.slot());
+        if (stack == null) {
+            return;
+        }
+        int count = request.all() ? stack.count() : 1;
+        from.set(request.slot(), new Item.Stack(stack.item(), stack.count() - count));
+        Player player = session.sim.player;
+        int dx = Integer.signum(request.dirX());
+        int dy = Integer.signum(request.dirY());
+        float length = dx != 0 && dy != 0 ? 1.414f : 1;
+        float x = player.x() + dx * GroundItem.THROW_DISTANCE / length;
+        float y = player.y() + dy * GroundItem.THROW_DISTANCE / length;
+        // Not into or through anything solid.
+        if (Collision.blocked(data.world(), x, y, player.z(), 0.3f)
+                || !Collision.clearLine(data.world(), player.x(), player.y(), x, y, player.z())) {
+            x = player.x();
+            y = player.y();
+        }
+        drop(stack.item(), count, x, y, player.z(), GroundItem.THROW_DELAY).thrower = session.id;
+        contentsChanged(session);
+    }
+
+    /** Ageing, picking up, and telling clients what lies around. */
+    private void tickGroundItems() {
+        for (GroundItem item : data.ground()) {
+            item.age++;
+            item.delay = Math.max(0, item.delay - 1);
+        }
+        data.ground().removeIf(item -> item.age >= GroundItem.LIFETIME);
+        for (Session session : sessions) {
+            if (session.sim == null) {
+                continue;
+            }
+            Player player = session.sim.player;
+            boolean gained = false;
+            for (GroundItem item : data.ground()) {
+                boolean close = item.z == player.z()
+                        && Math.hypot(item.x - player.x(), item.y - player.y()) <= GroundItem.PICKUP_RANGE;
+                if (!close && session.id.equals(item.thrower)) {
+                    item.thrower = null;
+                }
+                if (close && item.delay == 0 && item.count > 0 && !session.id.equals(item.thrower)) {
+                    int left = player.inventory.fill(item.item, item.count);
+                    gained |= left < item.count;
+                    item.count = left;
+                }
+            }
+            data.ground().removeIf(item -> item.count <= 0);
+            if (gained) {
+                contentsChanged(session);
+            }
+            if (tick % ITEMS_SENT_EVERY == 0) {
+                session.connection.send(new ServerMessage.GroundItems(data.ground().stream()
+                        .filter(i -> i.z == player.z() && Math.hypot(i.x - player.x(), i.y - player.y()) <= NEARBY)
+                        .map(i -> new ServerMessage.Lying(i.id, i.item.id, i.count, i.x, i.y))
+                        .toList()));
+            }
         }
     }
 

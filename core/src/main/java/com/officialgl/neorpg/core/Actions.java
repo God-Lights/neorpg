@@ -12,18 +12,13 @@ public final class Actions {
     private Actions() {
     }
 
-    /**
-     * Breaking leaves floor behind and puts the drop in the inventory. Empty if not allowed,
-     * including when there is no room for the drop.
-     */
+    /** Breaking leaves floor behind and collects the drop; what does not fit spills. */
     public static List<Change> breakTile(World world, Player actor, Collection<Player> players,
             int x, int y, int z, Tool held) {
         if (!Rules.canBreak(world, actor, players, x, y, z, held)) {
             return List.of();
         }
-        if (!give(actor.inventory, Item.dropsOf(world.get(x, y, z)))) {
-            return List.of();
-        }
+        collect(actor, Item.dropsOf(world.get(x, y, z)));
         return List.of(apply(world, x, y, z, Rules.floorAfterBreaking(world, x, y, z)));
     }
 
@@ -48,11 +43,8 @@ public final class Actions {
         int y = (int) Math.floor(player.y());
         int from = player.z();
         int to = from + dz;
-        Inventory gained = player.inventory.copy();
-        if (!salvage(gained, world.get(x, y, from), held) || !salvage(gained, world.get(x, y, to), held)) {
-            return List.of();
-        }
-        player.inventory.copyFrom(gained);
+        salvage(player, world.get(x, y, from), held);
+        salvage(player, world.get(x, y, to), held);
         List<Change> changes = new ArrayList<>(2);
         changes.add(apply(world, x, y, from, Tile.LADDER));
         changes.add(apply(world, x, y, to, Tile.LADDER));
@@ -62,29 +54,27 @@ public final class Actions {
         return changes;
     }
 
-    /** Collects what a ladder is about to replace. @return false if it would not fit */
-    private static boolean salvage(Inventory into, Tile replaced, Tool held) {
+    /** Collects what a ladder is about to replace. */
+    private static void salvage(Player player, Tile replaced, Tool held) {
         // Bare ground gives nothing, or walking up and down would mint dirt.
         if (replaced == Tile.GRASS || replaced == Tile.DIRT || replaced == Tile.LADDER) {
-            return true;
+            return;
         }
         // Solid blocks were already checked against the tool; laid floors always come back.
         if ((replaced == Tile.MUSHROOM || replaced == Tile.WHEAT) && !Rules.suits(replaced, held)) {
-            return true;
+            return;
         }
-        return give(into, Item.dropsOf(replaced));
+        collect(player, Item.dropsOf(replaced));
     }
 
-    /** Adds every stack, or none of them. */
-    public static boolean give(Inventory inventory, List<Item.Stack> stacks) {
-        Inventory result = inventory.copy();
+    /** Puts stacks in the inventory; whatever does not fit goes into the player's spill. */
+    public static void collect(Player player, List<Item.Stack> stacks) {
         for (Item.Stack stack : stacks) {
-            if (!result.add(stack.item(), stack.count())) {
-                return false;
+            int left = player.inventory.fill(stack.item(), stack.count());
+            if (left > 0) {
+                player.spill.add(new Item.Stack(stack.item(), left));
             }
         }
-        inventory.copyFrom(result);
-        return true;
     }
 
     private static Change apply(World world, int x, int y, int z, Tile tile) {

@@ -74,6 +74,7 @@ final class NeoRpgGame extends ApplicationAdapter {
     private float hurtTime;
     private List<ClientView.MobView> mobs = List.of();
     private float strikeWait;
+    private float clock;
     /** The smoke run mines this tile as if the mouse were held on it. */
     private Pos forced;
     private int digFrom = -1;
@@ -177,6 +178,10 @@ final class NeoRpgGame extends ApplicationAdapter {
             sentDirY = dirY;
             view.send(new ClientMessage.InputDir(dirX, dirY));
         }
+        if (panel == Hud.Panel.NONE && Gdx.input.isKeyJustPressed(Keys.Q)) {
+            boolean all = Gdx.input.isKeyPressed(Keys.CONTROL_LEFT) || Gdx.input.isKeyPressed(Keys.CONTROL_RIGHT);
+            view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, slot, all, faceX, faceY));
+        }
         if (Gdx.input.isKeyJustPressed(Keys.C)) {
             skin = (skin + 1) % art.skins.size();
         }
@@ -241,7 +246,8 @@ final class NeoRpgGame extends ApplicationAdapter {
         WorldRenderer.Pose pose = new WorldRenderer.Pose(art.skins.get(skin), faceX, faceY, walkTime, swing,
                 heldItem());
         mobs = view.mobs(Gdx.graphics.getDeltaTime());
-        renderer.draw(batch, view.world(), player, pose, mobs,
+        clock += Gdx.graphics.getDeltaTime();
+        renderer.draw(batch, view.world(), player, pose, mobs, view.groundItems(), clock,
                 worldView.getWorldWidth() / 2, worldView.getWorldHeight() / 2);
         editAtMouse(player);
         batch.setColor(Color.WHITE);
@@ -466,14 +472,14 @@ final class NeoRpgGame extends ApplicationAdapter {
         float width = hudView.getWorldWidth();
         float height = hudView.getWorldHeight();
         float top = height - 12;
-        hud.box(4, top - 48, 760, 56);
+        hud.box(4, top - 48, 830, 56);
         String depth = player.z() == 0 ? "surface" : "underground " + player.z();
         Item held = heldItem();
         font.draw(batch, "NEORPG   depth: " + depth + "   skin: " + art.skins.get(skin).name()
                 + "   holding: " + (held == null ? "nothing" : Hud.name(held))
                 + "   FPS " + Gdx.graphics.getFramesPerSecond(), 12, top);
         font.draw(batch, "[WASD] move  [Shift] dig down  [Space] climb up  [LMB] mine  [RMB] place/use/eat  "
-                + "[E] inventory  [C] skin  [Esc] quit", 12, top - 22);
+                + "[Q] drop  [E] inventory  [C] skin  [Esc] quit", 12, top - 22);
         float delta = Gdx.graphics.getDeltaTime();
         if (view.noticeCount() != seenNotices) {
             seenNotices = view.noticeCount();
@@ -499,6 +505,8 @@ final class NeoRpgGame extends ApplicationAdapter {
             hud.box(width / 2 - 220, 90, 440, 28);
             font.draw(batch, advice, width / 2 - 220, 109, 440, Align.center, false);
         }
+        hud.faceX = faceX;
+        hud.faceY = faceY;
         if (panel != Hud.Panel.NONE) {
             hudView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));
             hud.panel(panel, view, player, new Hud.Mouse(mouse.x, mouse.y,
@@ -584,7 +592,9 @@ final class NeoRpgGame extends ApplicationAdapter {
                 print("after walking", player);
                 String shot = System.getenv("NEORPG_SHOT");
                 saveScreenshot(shot == null ? null : shot.replace(".png", "-surface.png"));
-                if ("mine".equals(panel)) {
+                if ("drop".equals(panel)) {
+                    game.view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, 8, true, 1, 0));
+                } else if ("mine".equals(panel)) {
                     int x = (int) Math.floor(player.x()) - 1;
                     int y = (int) Math.floor(player.y()) + 1;
                     place(4, x, y);
@@ -603,6 +613,8 @@ final class NeoRpgGame extends ApplicationAdapter {
                 step = 2;
             } else if (step == 2 && elapsed > ("mine".equals(panel) ? 2.75f : 4.5f)) {
                 print("end", player);
+                System.out.println("[smoke] on the ground: " + game.view.groundItems().size() + ", coal in bag: "
+                        + game.view.inventory().count(Item.COAL));
                 System.out.println("[smoke] inventory: " + game.view.inventory().ids().stream()
                         .filter(id -> !id.isEmpty()).count() + " stacks, planks "
                         + game.view.inventory().count(Item.PLANKS) + ", chest open: " + (game.view.chest() != null));

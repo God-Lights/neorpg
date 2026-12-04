@@ -10,6 +10,8 @@ public final class Player {
     private int z;
     public final Inventory inventory = new Inventory(Inventory.PLAYER_SLOTS);
     public float health = Survival.MAX;
+    /** What did not fit in the inventory; the server drops it on the ground. */
+    public final java.util.List<Item.Stack> spill = new java.util.ArrayList<>();
     public float hunger = Survival.MAX;
     public float thirst = Survival.MAX;
 

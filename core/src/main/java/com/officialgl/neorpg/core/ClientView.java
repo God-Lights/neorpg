@@ -20,6 +20,7 @@ public final class ClientView {
     private int noticeCount;
     private final Map<Integer, SeenMob> mobs = new LinkedHashMap<>();
     private float sinceMobs;
+    private List<ServerMessage.Lying> lying = List.of();
     private ServerMessage.Stats stats = new ServerMessage.Stats(20, 20, 20);
     private Inventory inventory = new Inventory(Inventory.PLAYER_SLOTS);
     private Inventory chest;
@@ -74,6 +75,7 @@ public final class ClientView {
                 }
                 case ServerMessage.Stats update -> stats = update;
                 case ServerMessage.Mobs update -> receiveMobs(update);
+                case ServerMessage.GroundItems update -> lying = update.items();
             }
         }
     }
@@ -116,6 +118,10 @@ public final class ClientView {
     }
 
     private record SeenMob(float fromX, float fromY, ServerMessage.MobState to, int faceX, int faceY) {
+    }
+
+    public List<ServerMessage.Lying> groundItems() {
+        return lying;
     }
 
     public Inventory inventory() {

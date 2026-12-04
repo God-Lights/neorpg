@@ -76,7 +76,7 @@ public final class Inventory {
     }
 
     /** Tops up existing stacks, then empty slots. @return how many did not fit */
-    private int fill(Item item, int count) {
+    public int fill(Item item, int count) {
         for (int pass = 0; pass < 2; pass++) {
             for (int i = 0; i < slots.length && count > 0; i++) {
                 int have = slots[i] == null ? 0 : slots[i].count();

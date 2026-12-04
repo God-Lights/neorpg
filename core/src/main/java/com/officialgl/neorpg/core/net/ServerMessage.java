@@ -33,6 +33,13 @@ public sealed interface ServerMessage {
     record MobState(int id, String type, float x, float y, int health, boolean hurt) {
     }
 
+    /** Everything lying near the player on their layer. */
+    record GroundItems(List<Lying> items) implements ServerMessage {
+    }
+
+    record Lying(int id, String itemId, int count, float x, float y) {
+    }
+
     record ChestClosed() implements ServerMessage {
     }
 

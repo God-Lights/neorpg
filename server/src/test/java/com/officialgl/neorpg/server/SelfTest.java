@@ -2,6 +2,7 @@ package com.officialgl.neorpg.server;
 
 import com.officialgl.neorpg.core.Actions;
 import com.officialgl.neorpg.core.ClientView;
+import com.officialgl.neorpg.core.GroundItem;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Mob;
@@ -46,6 +47,8 @@ public final class SelfTest {
             miningTime(home);
             thirstAndDeath(home);
             creatures(home);
+            ground(home);
+            thirdSave(home);
             oldWorldGetsWheat(home);
             oldSave(home);
             secondSave(home);
@@ -189,8 +192,8 @@ public final class SelfTest {
             full.inventory.set(i, new Item.Stack(Item.SWORD, 1));
         }
         w.set(6, 6, 0, Tile.IRON_ORE);
-        check(Actions.breakTile(w, full, List.of(full), 6, 6, 0, Tool.PICKAXE).isEmpty()
-                && w.get(6, 6, 0) == Tile.IRON_ORE, "a full inventory keeps the ore in the ground");
+        check(!Actions.breakTile(w, full, List.of(full), 6, 6, 0, Tool.PICKAXE).isEmpty()
+                && full.spill.equals(List.of(new Item.Stack(Item.IRON_ORE, 1))), "a full inventory spills the ore");
     }
 
     private static void digging() {
@@ -392,6 +395,106 @@ public final class SelfTest {
             }
             check(count >= 40, "old worlds get wheat");
         }
+    }
+
+    private static void ground(Path home) throws IOException {
+        Player p = new Player(5.5f, 5.5f, 0);
+        p.inventory.add(Item.STONE, 50);
+        GameServer server = arena(home, "drops", p);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, 0, false, 1, 0));
+        view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, 0, false, 1, 0));
+        ticks(server, view, 12);
+        check(view.inventory().count(Item.STONE) == 48 && view.groundItems().size() == 1
+                && view.groundItems().get(0).count() == 2, "dropped and merged");
+        ticks(server, view, GroundItem.THROW_DELAY * 2);
+        check(view.groundItems().size() == 1, "does not jump straight back");
+        view.send(new ClientMessage.InputDir(1, 0));
+        ticks(server, view, 12);
+        view.send(new ClientMessage.InputDir(0, 0));
+        ticks(server, view, 12);
+        check(view.inventory().count(Item.STONE) == 50 && view.groundItems().isEmpty(), "picked up by walking over");
+        view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, 0, true, 0, 1));
+        ticks(server, view, 1);
+        view.send(new ClientMessage.InputDir(-1, 0));
+        ticks(server, view, GroundItem.THROW_DELAY + 20);
+        view.send(new ClientMessage.InputDir(0, 0));
+        ticks(server, view, 12);
+        check(view.inventory().isEmpty() && view.groundItems().get(0).count() == 50, "left behind");
+        view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, 3, true, 0, 1));
+        server.close();
+
+        GameServer again = new GameServer(WorldStore.open(home, "drops"), 11);
+        again.setNaturalSpawns(false);
+        ClientView back = new ClientView(again.connect());
+        back.send(new ClientMessage.Join("local"));
+        ticks(again, back, 12);
+        check(back.groundItems().size() == 1 && back.groundItems().get(0).count() == 50, "items on the ground are saved");
+        ticks(again, back, GroundItem.LIFETIME);
+        check(back.groundItems().isEmpty(), "and fade after five minutes");
+        again.close();
+
+        // Facing a wall, it lands underfoot and still waits until the thrower steps away.
+        World cell = new World(16, 16, 1);
+        cell.set(6, 5, 0, Tile.WALL);
+        Player boxed = new Player(5.5f, 5.5f, 0);
+        boxed.inventory.add(Item.STONE, 5);
+        try (WorldStore store = WorldStore.open(home, "boxed")) {
+            store.save(new WorldStore.Data(1, cell, new java.util.LinkedHashMap<>(java.util.Map.of("local", boxed))));
+        }
+        GameServer tight = new GameServer(WorldStore.open(home, "boxed"), 1);
+        tight.setNaturalSpawns(false);
+        ClientView in = new ClientView(tight.connect());
+        in.send(new ClientMessage.Join("local"));
+        in.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, 0, true, 1, 0));
+        ticks(tight, in, GroundItem.THROW_DELAY * 2);
+        check(in.groundItems().size() == 1, "stays underfoot");
+        in.send(new ClientMessage.InputDir(-1, 0));
+        ticks(tight, in, 30);
+        in.send(new ClientMessage.InputDir(1, 0));
+        ticks(tight, in, 36);
+        check(in.inventory().count(Item.STONE) == 5, "taken back after stepping away");
+        tight.close();
+
+        // Room for only part of a stack: the rest stays.
+        Player nearlyFull = new Player(5.5f, 5.5f, 0);
+        for (int i = 0; i < nearlyFull.inventory.size(); i++) {
+            nearlyFull.inventory.set(i, new Item.Stack(Item.SWORD, 1));
+        }
+        nearlyFull.inventory.set(0, new Item.Stack(Item.WOOD, Item.MAX_STACK - 3));
+        try (WorldStore store = WorldStore.open(home, "part")) {
+            WorldStore.Data data = new WorldStore.Data(1, new World(16, 16, 1),
+                    new java.util.LinkedHashMap<>(java.util.Map.of("local", nearlyFull)));
+            data.ground().add(new GroundItem(1, Item.WOOD, 10, 5.5f, 5.5f, 0, 0, 0));
+            store.save(data);
+        }
+        GameServer part = new GameServer(WorldStore.open(home, "part"), 1);
+        part.setNaturalSpawns(false);
+        ClientView some = new ClientView(part.connect());
+        some.send(new ClientMessage.Join("local"));
+        ticks(part, some, 12);
+        check(some.inventory().count(Item.WOOD) == Item.MAX_STACK && some.groundItems().get(0).count() == 7,
+                "partial pickup keeps the rest");
+        part.close();
+    }
+
+    private static void thirdSave(Path home) throws IOException {
+        Path file = home.resolve("worlds/third/world.dat");
+        Files.createDirectories(file.getParent());
+        try (var in = SelfTest.class.getResourceAsStream("/world-v3.dat")) {
+            Files.copy(in, file);
+        }
+        byte[] original = Files.readAllBytes(file);
+        new GameServer(WorldStore.open(home, "third"), 1).close();
+        try (WorldStore store = WorldStore.open(home, "third")) {
+            WorldStore.Data data = store.loadOrCreate(1);
+            Player player = data.players().get("local");
+            check(player.health == 13 && player.thirst == 4 && player.inventory.count(Item.BREAD) == 2
+                    && data.chests().get(new Pos(3, 3, 0)).count(Item.STONE) == 11 && data.ground().isEmpty(),
+                    "third format converts");
+        }
+        check(Arrays.equals(Files.readAllBytes(file.resolveSibling("world.dat.v3")), original), "v3 original kept");
     }
 
     private static void crafting() {

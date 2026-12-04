@@ -7,6 +7,7 @@ import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.World;
+import com.officialgl.neorpg.core.net.ServerMessage;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -27,7 +28,7 @@ final class WorldRenderer {
     }
 
     void draw(SpriteBatch batch, World world, Player player, Pose pose, List<ClientView.MobView> mobs,
-            float halfW, float halfH) {
+            List<ServerMessage.Lying> lying, float time, float halfW, float halfH) {
         // Back to front, so nearer creatures cover farther ones.
         List<ClientView.MobView> waiting = new ArrayList<>(mobs);
         waiting.sort(Comparator.comparingDouble(ClientView.MobView::y).reversed());
@@ -54,6 +55,20 @@ final class WorldRenderer {
                     }
                 }
             }
+        }
+
+        // Things on the ground lie under anything that stands.
+        batch.setColor(light, light, light, 1f);
+        for (ServerMessage.Lying item : lying) {
+            TextureRegion region = art.icon(Item.byId(item.itemId()));
+            float k = 0.42f / Math.max(region.getRegionWidth(), region.getRegionHeight());
+            float w = region.getRegionWidth() * k;
+            float h = region.getRegionHeight() * k;
+            float bob = 0.05f * (float) Math.sin(time * 4 + item.id());
+            batch.setColor(0, 0, 0, 0.3f);
+            batch.draw(art.white, item.x() - w / 2, item.y() - 0.2f, w, 0.07f);
+            batch.setColor(light, light, light, 1f);
+            batch.draw(region, item.x() - w / 2, item.y() - 0.15f + bob, w, h);
         }
 
         // Solid objects from the back row to the front, with the player in between.

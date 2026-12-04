@@ -58,6 +58,10 @@ public sealed interface ClientMessage {
     record DrinkWater(int x, int y, int z) implements ClientMessage {
     }
 
+    /** Throw away from a slot, towards (dirX, dirY). */
+    record DropItem(int container, int slot, boolean all, int dirX, int dirY) implements ClientMessage {
+    }
+
     record Craft(String recipeId) implements ClientMessage {
     }
 

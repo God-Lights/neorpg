@@ -45,6 +45,13 @@ final class Hud {
     private int fromSlot;
     /** Name of the item under the mouse, drawn last so nothing covers it. */
     private String hovered;
+    /** The way the player faces, for items thrown out of a panel. */
+    int faceX;
+    int faceY = -1;
+    private float boxX;
+    private float boxY;
+    private float boxWidth;
+    private float boxHeight;
 
     Hud(SpriteBatch batch, BitmapFont font, Art art) {
         this.batch = batch;
@@ -94,21 +101,27 @@ final class Hud {
         if (panel == Panel.INVENTORY) {
             float left = (width - 900) / 2;
             float top = height - 120;
-            box(left - 12, top - 440, 924, 476);
+            frame(left - 12, top - 440, 924, 476);
             font.draw(batch, "Inventory", left, top + 20);
             grid(view, ClientMessage.INVENTORY, view.inventory(), left, top, mouse);
             font.draw(batch, "click, then click: move or swap", left, top - 3 * SLOT - 24);
             font.draw(batch, "right click: hotbar <-> backpack", left, top - 3 * SLOT - 44);
+            font.draw(batch, "click, then click outside: throw away", left, top - 3 * SLOT - 64);
             recipes(view, player, left + 10 * SLOT + 20, top, mouse);
         } else if (panel == Panel.CHEST && view.chest() != null) {
             float left = (width - 10 * SLOT) / 2;
             float top = height - 110;
-            box(left - 12, top - 300, 10 * SLOT + 24, 336);
+            frame(left - 12, top - 300, 10 * SLOT + 24, 336);
             font.draw(batch, "Chest   (right click: send across)", left, top + 20);
             grid(view, ClientMessage.CHEST, view.chest(), left, top, mouse);
             float below = top - 2 * SLOT - 40;
             font.draw(batch, "Inventory", left, below + 20);
             grid(view, ClientMessage.INVENTORY, view.inventory(), left, below, mouse);
+        }
+        // Clicking outside the panel with a stack picked up throws it away.
+        if (mouse.click() && fromContainer >= 0 && !mouse.in(boxX, boxY, boxWidth, boxHeight)) {
+            view.send(new ClientMessage.DropItem(fromContainer, fromSlot, true, faceX, faceY));
+            fromContainer = -1;
         }
         if (hovered != null) {
             box(mouse.x() + 10, mouse.y() - 26, hovered.length() * 9 + 14, 24);
@@ -203,6 +216,14 @@ final class Hud {
                 font.draw(batch, String.valueOf(stack.count()), x, y + 16, size - 5, Align.right, false);
             }
         }
+    }
+
+    private void frame(float x, float y, float width, float height) {
+        boxX = x;
+        boxY = y;
+        boxWidth = width;
+        boxHeight = height;
+        box(x, y, width, height);
     }
 
     void box(float x, float y, float width, float height) {
