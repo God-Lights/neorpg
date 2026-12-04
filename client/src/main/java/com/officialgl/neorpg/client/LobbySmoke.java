@@ -36,8 +36,25 @@ final class LobbySmoke {
             });
             case 3 -> at(0.5f, () -> {
                 shot("worlds");
+                System.out.println("[lobby] menu takes input after leaving a world: " + app.lobby.hasInput());
                 try {
                     System.out.println("[lobby] listed: " + app.catalog.list().stream().map(WorldCatalog.Entry::folder).toList());
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+                // Double click on the world that was just left.
+                WorldCatalog.Entry world = app.lobby.chosen();
+                app.lobby.rowClicked(world);
+                app.lobby.rowClicked(world);
+            });
+            case 4 -> at(1f, () -> {
+                NeoRpgGame game = (NeoRpgGame) app.getScreen();
+                System.out.println("[lobby] double click re-entered the world: " + game.ready());
+                app.leaveWorld();
+            });
+            case 5 -> at(0.5f, () -> {
+                System.out.println("[lobby] input after leaving again: " + app.lobby.hasInput());
+                try {
                     // Hold the world open elsewhere, then try to play it.
                     holder = WorldStore.open(app.catalog.home(), app.lobby.chosen().folder());
                 } catch (IOException e) {
@@ -45,7 +62,7 @@ final class LobbySmoke {
                 }
                 app.lobby.play(app.lobby.chosen());
             });
-            case 4 -> at(0.5f, () -> {
+            case 6 -> at(0.5f, () -> {
                 shot("locked");
                 System.out.println("[lobby] still in lobby: " + (app.getScreen() == app.lobby));
                 try {

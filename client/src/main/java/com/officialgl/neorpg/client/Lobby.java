@@ -28,7 +28,11 @@ final class Lobby extends ScreenAdapter {
     private final NeoRpgApp app;
     private final Stage stage;
     private final Ui ui;
+    private static final long DOUBLE_CLICK_MILLIS = 400;
+
     private WorldCatalog.Entry chosen;
+    private String clickedFolder = "";
+    private long clickedAt;
     private String message = "";
 
     Lobby(NeoRpgApp app) {
@@ -138,12 +142,7 @@ final class Lobby extends ScreenAdapter {
             row.addListener(new ClickListener() {
                 @Override
                 public void clicked(InputEvent event, float x, float y) {
-                    chosen = world;
-                    if (getTapCount() >= 2) {
-                        play(world);
-                    } else {
-                        showWorlds();
-                    }
+                    rowClicked(world);
                 }
             });
             rows.add(row).size(600, 52).padBottom(6).row();
@@ -171,6 +170,26 @@ final class Lobby extends ScreenAdapter {
         table.add(buttons).padTop(10).row();
         note(table);
         stage.setScrollFocus(scroll);
+    }
+
+    /** A second click on the same world soon after the first plays it. */
+    void rowClicked(WorldCatalog.Entry world) {
+        // Remembered here, not on the row: selecting rebuilds every row.
+        long now = System.currentTimeMillis();
+        boolean twice = world.folder().equals(clickedFolder) && now - clickedAt <= DOUBLE_CLICK_MILLIS;
+        clickedFolder = twice ? "" : world.folder();
+        clickedAt = now;
+        chosen = world;
+        if (twice) {
+            play(world);
+        } else {
+            showWorlds();
+        }
+    }
+
+    /** Whether clicks and keys currently reach the menu. */
+    boolean hasInput() {
+        return Gdx.input.getInputProcessor() == stage;
     }
 
     private void showCreate() {

@@ -590,11 +590,16 @@ final class NeoRpgGame extends ScreenAdapter {
         return value;
     }
 
+    /** Runs before the next screen shows, so it cannot take that screen's input away. */
+    @Override
+    public void hide() {
+        Gdx.input.setInputProcessor(null);
+    }
+
     /** Saves and closes the world. Textures and fonts belong to the app. */
     @Override
     public void dispose() {
         left = true;
-        Gdx.input.setInputProcessor(null);
         view.send(new ClientMessage.Leave());
         server.close();
     }
