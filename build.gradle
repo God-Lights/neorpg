@@ -6,6 +6,13 @@ subprojects {
 
     repositories {
         mavenCentral()
+        // Cobalt, the Lua runtime for mods, is published only by its author. Nothing else comes from there.
+        exclusiveContent {
+            forRepository {
+                maven { url = 'https://maven.squiddev.cc' }
+            }
+            filter { includeGroup 'cc.tweaked' }
+        }
     }
 
     tasks.withType(JavaCompile).configureEach {

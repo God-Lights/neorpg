@@ -2,6 +2,7 @@ apply plugin: 'application'
 
 dependencies {
     implementation project(':core')
+    implementation 'cc.tweaked:cobalt:0.9.10'
 }
 
 application {

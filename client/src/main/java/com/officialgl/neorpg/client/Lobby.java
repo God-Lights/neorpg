@@ -212,8 +212,12 @@ final class Lobby extends ScreenAdapter {
         table.add(new Label("Seed (leave empty for a random one)", ui.text)).left().padBottom(4).row();
         table.add(seed).size(420, 40).padBottom(20).row();
         List<String> chosenPacks = new ArrayList<>();
-        table.add(packToggles(Manifest.Type.BEHAVIOR, chosenPacks, () -> { })).padBottom(12).row();
-        table.add(button("Create World", () -> create(name.getText(), seed.getText(), chosenPacks)))
+        List<String> chosenMods = new ArrayList<>();
+        Table packs = new Table();
+        packs.add(packToggles(Manifest.Type.BEHAVIOR, chosenPacks, () -> { })).row();
+        packs.add(packToggles(Manifest.Type.MOD, chosenMods, () -> { })).padTop(6).row();
+        table.add(new ScrollPane(packs, ui.scroll)).size(440, 130).padBottom(10).row();
+        table.add(button("Create World", () -> create(name.getText(), seed.getText(), chosenPacks, chosenMods)))
                 .size(420, 46).padBottom(8).row();
         table.add(button("Cancel", this::showWorlds)).size(420, 46).row();
         note(table);
@@ -230,13 +234,14 @@ final class Lobby extends ScreenAdapter {
     }
 
     void create(String name, String seed) {
-        create(name, seed, List.of());
+        create(name, seed, List.of(), List.of());
     }
 
-    private void create(String name, String seed, List<String> behaviorPacks) {
+    private void create(String name, String seed, List<String> behaviorPacks, List<String> mods) {
         try {
             WorldCatalog.Entry world = app.catalog.create(name, seed);
             app.catalog.setPacks(world.folder(), Manifest.Type.BEHAVIOR, behaviorPacks);
+            app.catalog.setPacks(world.folder(), Manifest.Type.MOD, mods);
             play(world);
         } catch (IOException e) {
             message = "Could not create the world: " + e.getMessage();
@@ -290,7 +295,7 @@ final class Lobby extends ScreenAdapter {
         }
         Table table = page("Packs of " + world.name());
         Path folder = app.catalog.home().resolve("worlds").resolve(world.folder());
-        for (Manifest.Type type : new Manifest.Type[] {Manifest.Type.BEHAVIOR}) {
+        for (Manifest.Type type : new Manifest.Type[] {Manifest.Type.BEHAVIOR, Manifest.Type.MOD}) {
             List<String> ids;
             try {
                 ids = WorldCatalog.packs(folder, type);

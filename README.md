@@ -141,6 +141,57 @@ Shift·Space로 단단한 곳을 뚫고 갈 때도 맞는 도구가 필요하다
 /opt/gradle/gradle-9.9.3/bin/gradle :server:run
 ```
 
+## 팩과 모드
+
+게임 폴더(이 프로젝트 폴더)에 넣는다. 이 세 폴더와 `config/`는 git에 올라가지 않는다. 예시는 `examples/`에 있으니 폴더째 복사하면 된다.
+
+| 폴더 | 내용 | 켜는 곳 |
+|---|---|---|
+| `resource_packs/<이름>/` | 텍스처, `skins.properties`, `tools.properties` | 타이틀 → Resource Packs (모든 월드에 적용) |
+| `behavior_packs/<이름>/` | 블록, 아이템, 레시피, 몹 (JSON) | 월드 만들 때 또는 Edit Packs |
+| `mods/<이름>/` | `main.lua` | 월드 만들 때 또는 Edit Packs |
+
+```bash
+cp -r examples/behavior_packs/marble behavior_packs/
+```
+
+모든 팩에는 `manifest.json`이 필요하다.
+
+```json
+{ "id": "marble", "name": "Marble", "version": "1.0", "api_version": 1, "type": "behavior", "dependencies": [] }
+```
+
+- `id`는 a-z, 0-9, _ 만 쓴다. 새 블록·아이템의 이름은 `id:파일이름`이 된다.
+- 목록에서 위에 있는(나중에 켠) 팩이 같은 것을 덮어쓴다. 겹치면 알려준다.
+- 블록·아이템을 쓴 월드는 그 행동 팩 없이는 열리지 않는다. 저장 파일은 바뀌지 않는다.
+- 텍스처 크기: 바닥 타일은 높이 48px, 너비는 48의 배수. 오브젝트·아이템은 자유.
+
+### 행동 팩 파일
+
+| 파일 | 필드 |
+|---|---|
+| `tiles/*.json` | `walkable`, `placeable`, `tool`(pickaxe/axe/shovel/null), `hardness`(초), `station`, `rock`, `ore`, `texture`, `drops` |
+| `items/*.json` | `places`, `texture`, `food`(`hunger`, `thirst`, `heal`, `risk`, `sickness`, `returns`) |
+| `recipes/*.json` | `output`, `count`, `station`, `inputs` |
+| `mobs/*.json` | `health`, `speed`, `size`, `damage`, `min_depth`, `max_depth`, `texture`, `drops` |
+
+`"id": "core:stone"`처럼 쓰면 기본 것의 일부 필드만 바꾼다. 텍스처는 팩의 `textures/` 아래에 둔다.
+
+### 모드 (Lua)
+
+```lua
+neorpg.on("join",       function(player) end)
+neorpg.on("tick",       function(seconds) end)              -- 1초에 3번
+neorpg.on("break",      function(player, x, y, z, tile) end)
+neorpg.on("mob_killed", function(player, mob, x, y, z) end)
+world.get(x, y, z)  world.set(x, y, z, tile)
+player.give(player, item, count)  player.notice(player, text)  player.position(player)
+```
+
+모드는 파일, 네트워크, 프로세스, Java에 접근할 수 없다. 한 번의 호출이 50ms나 64MB를 넘거나 오류가 나면 그 모드만 꺼지고 월드는 계속 돈다. 모드의 상태는 저장되지 않는다.
+
+빌드할 때 Lua 실행기(Cobalt)를 `maven.squiddev.cc`에서 받는다. 다른 컴퓨터나 클라우드에서는 그 주소에 접속할 수 있어야 한다.
+
 ## 그래픽 바꾸기
 
 게임은 `packs/core/textures/`를 읽는다. 이 파일들은 `art/source/`의 시트에서 만든다 (Python + Pillow).

@@ -107,6 +107,10 @@ public final class GameServer implements AutoCloseable {
     /** The behaviour packs this world runs with, lowest priority first. */
     private final List<PackCatalog.Pack> packs;
     private final List<String> packNotes = new ArrayList<>();
+    private final ModHost mods;
+    /** Things mods said before there was anyone to hear them. */
+    private final List<String> unheard = new ArrayList<>();
+    private static final int MOD_TICK = 20;
     private final WorldStore.Data data;
     private final List<Session> sessions = new CopyOnWriteArrayList<>();
     private long tick;
@@ -154,6 +158,7 @@ public final class GameServer implements AutoCloseable {
             throw e;
         }
         this.random = new Random(newSeed);
+        this.mods = loadMods();
         seedWheat();
         seedSprings();
         nextItem = data.ground().stream().mapToInt(item -> item.id).max().orElse(0) + 1;
@@ -252,6 +257,10 @@ public final class GameServer implements AutoCloseable {
             sendMobs();
         }
         tickGroundItems();
+        if (tick % MOD_TICK == 0) {
+            mods.tick(tick / 60);
+        }
+        reportMods();
         if (tick % WHEAT_EVERY == 0) {
             regrow();
         }
@@ -422,7 +431,10 @@ public final class GameServer implements AutoCloseable {
             Actions.collect(player, List.of(new Item.Stack(Item.APPLE, 1)));
         }
         publish(session, changes);
-        if (job.dz == 0) {
+        if (job.dz == 0 && !changes.isEmpty()) {
+            spill(player, job.pos.x() + 0.5f, job.pos.y() + 0.5f);
+            mods.broke(session.id, job.pos.x(), job.pos.y(), job.pos.z(), job.tile.id);
+        } else if (job.dz == 0) {
             spill(player, job.pos.x() + 0.5f, job.pos.y() + 0.5f);
         } else {
             spill(player, player.x(), player.y());
@@ -542,6 +554,7 @@ public final class GameServer implements AutoCloseable {
                 Actions.collect(player, mob.type.drops);
                 spill(player, mob.x(), mob.y());
                 contentsChanged(session);
+                mods.mobKilled(session.id, mob.type.id, (int) Math.floor(mob.x()), (int) Math.floor(mob.y()), mob.z);
             }
             return;
         }
@@ -816,6 +829,104 @@ public final class GameServer implements AutoCloseable {
         session.sim = new Simulation(world, player);
         session.connection.send(new ServerMessage.Welcome(id, TileCodec.encodeForClient(world)));
         sendInventory(session);
+        unheard.forEach(text -> session.connection.send(new ServerMessage.Notice(text)));
+        unheard.clear();
+        mods.join(id);
+        reportMods();
+    }
+
+    private ModHost loadMods() throws IOException {
+        List<String> chosen = WorldCatalog.packs(store.folder, Manifest.Type.MOD);
+        PackCatalog.Result found = chosen.isEmpty() ? new PackCatalog.Result(List.of(), List.of())
+                : new PackCatalog(store.folder.getParent().getParent()).find(Manifest.Type.MOD);
+        PackCatalog.Result ordered = PackCatalog.order(found.packs(), chosen);
+        // Mods keep nothing in the save, so a missing one is worth a warning, not a refusal.
+        ordered.problems().forEach(unheard::add);
+        ModHost host = new ModHost(modGame(), ordered.packs());
+        unheard.addAll(host.takeProblems());
+        return host;
+    }
+
+    private void reportMods() {
+        for (String problem : mods.takeProblems()) {
+            if (sessions.stream().noneMatch(s -> s.sim != null)) {
+                unheard.add(problem);
+            }
+            broadcast(new ServerMessage.Notice(problem));
+        }
+    }
+
+    public boolean modActive(String id) {
+        return mods.active(id);
+    }
+
+    private ModHost.Game modGame() {
+        return new ModHost.Game() {
+            @Override
+            public String tile(int x, int y, int z) {
+                return data.world().contains(x, y, z) ? data.world().get(x, y, z).id : null;
+            }
+
+            @Override
+            public boolean setTile(int x, int y, int z, String tileId) {
+                World world = data.world();
+                Tile tile = Content.findTile(tileId);
+                Inventory chest = data.chests().get(new Pos(x, y, z));
+                if (tile == null || !world.contains(x, y, z) || world.isBorder(x, y) || chest != null && !chest.isEmpty()) {
+                    return false;
+                }
+                // Never wall a player in.
+                if (!tile.walkable && players().stream().anyMatch(p -> p.z() == z && Math.abs(p.x() - x - 0.5f) < 0.9f
+                        && Math.abs(p.y() - y - 0.5f) < 0.9f)) {
+                    return false;
+                }
+                world.set(x, y, z, tile);
+                data.chests().remove(new Pos(x, y, z));
+                dirty = true;
+                announce(x, y, z);
+                return true;
+            }
+
+            @Override
+            public boolean give(String id, String itemId, int count) {
+                Session session = session(id);
+                Item item = Content.findItem(itemId);
+                if (session == null || item == null || count < 1 || count > Item.MAX_STACK) {
+                    return false;
+                }
+                Player player = session.sim.player;
+                int left = player.inventory.fill(item, count);
+                if (left > 0) {
+                    drop(item, left, player.x(), player.y(), player.z(), GroundItem.FALL_DELAY);
+                }
+                contentsChanged(session);
+                return true;
+            }
+
+            @Override
+            public boolean notice(String id, String text) {
+                Session session = session(id);
+                if (session == null) {
+                    return false;
+                }
+                session.connection.send(new ServerMessage.Notice(text.substring(0, Math.min(200, text.length()))));
+                return true;
+            }
+
+            @Override
+            public float[] position(String id) {
+                Session session = session(id);
+                if (session == null) {
+                    return null;
+                }
+                Player player = session.sim.player;
+                return new float[] {player.x(), player.y(), player.z()};
+            }
+        };
+    }
+
+    private Session session(String id) {
+        return sessions.stream().filter(s -> s.sim != null && s.id.equals(id)).findFirst().orElse(null);
     }
 
     private static boolean standable(World world, Player player) {
@@ -998,6 +1109,7 @@ public final class GameServer implements AutoCloseable {
         } catch (IOException e) {
             throw new UncheckedIOException("could not save the world", e);
         } finally {
+            mods.close();
             releasePacks();
         }
     }

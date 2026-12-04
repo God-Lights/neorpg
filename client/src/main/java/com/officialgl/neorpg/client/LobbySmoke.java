@@ -23,7 +23,13 @@ final class LobbySmoke {
         switch (step) {
             case 0 -> at(0.5f, () -> {
                 shot("title");
+                app.lobby.showResourcePacks();
+                step = 10;
+            });
+            case 10 -> at(0.5f, () -> {
+                shot("packs");
                 app.lobby.create("Smoke World", "42");
+                step = 1;
             });
             case 1 -> at(1.5f, () -> {
                 NeoRpgGame game = (NeoRpgGame) app.getScreen();

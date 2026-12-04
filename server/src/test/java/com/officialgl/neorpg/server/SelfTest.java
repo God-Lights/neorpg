@@ -55,6 +55,8 @@ public final class SelfTest {
             fourthSave(home);
             packFinding(home.resolve("packhome"));
             behaviorPacks(home.resolve("behave"));
+            sandbox(home.resolve("sandbox"));
+            exampleMod(home.resolve("lucky"));
             lobbyWorlds(home.resolve("lobby"));
             pausing(home);
             springs(home);
@@ -865,6 +867,135 @@ public final class SelfTest {
                 check(!Content.modified() && Tile.values().length == tiles, "nothing left behind: " + e.getMessage());
             }
         }
+    }
+
+    /** Records what a mod did to the game. */
+    private static final class Fake implements ModHost.Game {
+        final List<String> said = new java.util.ArrayList<>();
+
+        public String tile(int x, int y, int z) {
+            return "core:grass";
+        }
+
+        public boolean setTile(int x, int y, int z, String id) {
+            return true;
+        }
+
+        public boolean give(String player, String item, int count) {
+            said.add("give " + item + " " + count);
+            return true;
+        }
+
+        public boolean notice(String player, String text) {
+            said.add(text);
+            return true;
+        }
+
+        public float[] position(String player) {
+            return new float[] {1, 2, 3};
+        }
+    }
+
+    private static int modNumber;
+
+    /** Runs a script as a mod, then its join handlers. */
+    private static ModHost mod(Path home, Fake game, String script) throws IOException {
+        String id = "m" + ++modNumber;
+        put(home.resolve("mods/" + id + "/manifest.json"), manifest(id, "mod", ""));
+        put(home.resolve("mods/" + id + "/main.lua"), script);
+        PackCatalog.Result found = new PackCatalog(home).find(Manifest.Type.MOD);
+        ModHost host = new ModHost(game, found.packs().stream().filter(p -> p.id().equals(id)).toList());
+        host.join("local");
+        return host;
+    }
+
+    private static void sandbox(Path home) throws IOException {
+        Fake game = new Fake();
+        try (ModHost host = mod(home, game, """
+                local out = {}
+                for _, name in ipairs({"io", "debug", "package", "require", "dofile", "loadfile", "luajava",
+                        "collectgarbage", "java"}) do
+                    if _G[name] ~= nil then out[#out + 1] = name end
+                end
+                for name in pairs(os) do
+                    if name ~= "time" and name ~= "clock" then out[#out + 1] = "os." .. name end
+                end
+                if string.dump or table.move then out[#out + 1] = "dump or move" end
+                local ok = pcall(load, "\\27Lua binary")
+                local chunk = load("\\27LuaQ")
+                if chunk then out[#out + 1] = "bytecode" end
+                if pcall(string.rep, "x", 1e9) then out[#out + 1] = "big rep" end
+                if pcall(("x").rep, "x", 1e9) then out[#out + 1] = "big method rep" end
+                if pcall(table.unpack, {}, 1, 1e9) then out[#out + 1] = "big unpack" end
+                neorpg.on("join", function(p)
+                    local x, y, z = player.position(p)
+                    player.notice(p, "leaks:" .. table.concat(out, ",") .. " at " .. z)
+                end)
+                """)) {
+            check(game.said.equals(List.of("leaks: at 3")), "nothing dangerous: " + game.said + host.takeProblems());
+        }
+        String[][] hostile = {
+                {"while true do end", "too long"},
+                {"neorpg.on('join', function() while true do end end)", "too long"},
+                {"neorpg.on('join', function() while true do pcall(function() while true do end end) end end)", "too long"},
+                {"neorpg.on('join', function() local c = coroutine.wrap(function() while true do end end) while true do pcall(c) end end)", ""},
+                {"neorpg.on('join', function() local s = 'xxxxxxxx' while true do s = s .. s end end)", ""},
+                {"neorpg.on('join', function() local t = {} while true do t[#t+1] = string.rep('x', 1048576) end end)", ""},
+                {"local t = {} while true do t[#t+1] = string.rep('x', 1048576) end", "memory"},
+                {"neorpg.on('join', function() local t = {} while true do t[#t+1] = {1,2,3,4,5,6,7,8} end end)", ""},
+                {"neorpg.on('join', function() local function f() return 1 + f() end f() end)", ""},
+                {"neorpg.on('join', function() ('a'):rep(5000):find('.-.-.-.-.-b$') end)", "too long"},
+                {"neorpg.on('join', function() for i = 1, 1000 do world.set(1, 1, 1, 'core:dirt') end end)", "too many changes"},
+                {"neorpg.on('join', function() error('boom') end)", "boom"},
+                {"this is not lua", ""},
+                {"neorpg.on('explode', print)", "unknown event"}};
+        for (String[] attack : hostile) {
+            Fake quiet = new Fake();
+            long start = System.nanoTime();
+            try (ModHost host = mod(home, quiet, attack[0])) {
+                List<String> problems = host.takeProblems();
+                long millis = (System.nanoTime() - start) / 1_000_000;
+                check(problems.size() == 1 && problems.get(0).contains(attack[1]), attack[0] + " -> " + problems);
+                check(millis < 3000, "stopped quickly: " + millis + " ms for " + attack[0]);
+                host.join("local");
+                check(host.takeProblems().isEmpty(), "a stopped mod stays off");
+            }
+        }
+        Fake calm = new Fake();
+        try (ModHost host = mod(home, calm, "local n = 0 neorpg.on('tick', function() n = n + 1 player.notice('local', 'tick ' .. n) end)")) {
+            for (int i = 0; i < 50; i++) {
+                host.tick(i);
+            }
+            check(calm.said.size() == 50 && host.takeProblems().isEmpty(), "a good mod keeps running");
+        }
+    }
+
+    private static void exampleMod(Path home) throws IOException {
+        copyTree(Path.of("../examples/mods/lucky_stone"), home.resolve("mods/lucky_stone"));
+        put(home.resolve("mods/crash/manifest.json"), manifest("crash", "mod", ""));
+        put(home.resolve("mods/crash/main.lua"), "neorpg.on('break', function() error('oops') end)");
+        World field = new World(16, 16, 1);
+        field.set(7, 5, 0, Tile.STONE);
+        Player p = new Player(5.5f, 5.5f, 0);
+        p.inventory.addStarterKit();
+        WorldCatalog catalog = new WorldCatalog(home);
+        WorldCatalog.Entry entry = catalog.create("lucky", "1");
+        try (WorldStore store = WorldStore.open(home, entry.folder())) {
+            store.save(new WorldStore.Data(1, field, new java.util.LinkedHashMap<>(java.util.Map.of("local", p))));
+        }
+        catalog.setPacks(entry.folder(), Manifest.Type.MOD, List.of("crash", "lucky_stone", "ghost"));
+        GameServer server = new GameServer(WorldStore.open(home, entry.folder()), 1);
+        server.setNaturalSpawns(false);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        ticks(server, view, 1);
+        check(view.notice().startsWith("Lucky Stone is on"), "greeting: " + view.notice());
+        mine(server, view, 7, 5, 0);
+        ticks(server, view, 5);
+        check(total(view, Item.APPLE) == 1, "the mod gave an apple");
+        check(!server.modActive("crash") && server.modActive("lucky_stone")
+                && view.world().get(7, 5, 0) == Tile.DIRT, "a failing mod is switched off and the world goes on");
+        server.close();
     }
 
     private static void shaking(Path home) throws IOException {
