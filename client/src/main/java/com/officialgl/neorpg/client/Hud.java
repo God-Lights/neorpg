@@ -18,7 +18,7 @@ import java.util.stream.Collectors;
 
 /** Hotbar and the inventory, crafting and chest panels. Units are screen pixels. */
 final class Hud {
-    enum Panel { NONE, INVENTORY, CHEST }
+    enum Panel { NONE, INVENTORY, CHEST, PAUSE }
 
     /** The mouse this frame, in HUD coordinates. */
     record Mouse(float x, float y, boolean click, boolean rightClick) {
@@ -216,6 +216,16 @@ final class Hud {
                 font.draw(batch, String.valueOf(stack.count()), x, y + 16, size - 5, Align.right, false);
             }
         }
+    }
+
+    /** A wide button for the pause menu. @return true if it was clicked this frame */
+    boolean menuButton(String label, float x, float y, Mouse mouse) {
+        boolean over = mouse.in(x, y, 300, 46);
+        batch.setColor(over ? new Color(0.36f, 0.39f, 0.49f, 1) : FRAME);
+        batch.draw(art.white, x, y, 300, 46);
+        batch.setColor(Color.WHITE);
+        font.draw(batch, label, x, y + 29, 300, Align.center, false);
+        return over && mouse.click();
     }
 
     private void frame(float x, float y, float width, float height) {

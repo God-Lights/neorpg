@@ -48,6 +48,8 @@ public final class SelfTest {
             thirstAndDeath(home);
             creatures(home);
             ground(home);
+            lobbyWorlds(home.resolve("lobby"));
+            pausing(home);
             springs(home);
             fallsToGround(home);
             shaking(home);
@@ -512,6 +514,60 @@ public final class SelfTest {
         ticks(chop, view, 30);
         check(view.inventory().count(Item.WOOD) == 3 && view.groundItems().isEmpty(), "walking over picks it up");
         chop.close();
+    }
+
+    private static void lobbyWorlds(Path home) throws Exception {
+        WorldCatalog catalog = new WorldCatalog(home);
+        check(catalog.list().isEmpty(), "no worlds yet");
+        WorldCatalog.Entry first = catalog.create("My World!", "42");
+        WorldCatalog.Entry second = catalog.create("My World!", "hello");
+        check(first.folder().equals("My_World_") && second.folder().equals("My_World_-2"), "safe, unique folders");
+        check(first.seed() == 42 && second.seed() == "hello".hashCode(), "seeds");
+        check(catalog.create("\uc6d4\ub4dc", "").folder().equals("world"), "name without Latin letters");
+        check(catalog.create("../..", "1").folder().indexOf('.') < 0, "no escaping the folder");
+        check(catalog.create("x-backup-1", "1").folder().equals("x-copy-1"), "never looks like a backup");
+        Files.createDirectories(home.resolve("worlds/default-backup-v1"));
+        Files.writeString(home.resolve("worlds/default-backup-v1/level.properties"), "name=old");
+        List<String> listed = catalog.list().stream().map(WorldCatalog.Entry::folder).toList();
+        check(listed.size() == 5 && !listed.contains("default-backup-v1"), "backups hidden: " + listed);
+        WorldCatalog.Entry again = catalog.list().stream().filter(e -> e.folder().equals("My_World_")).findFirst().orElseThrow();
+        check(again.name().equals("My World!") && again.seed() == 42, "level file read back");
+        GameServer server = new GameServer(WorldStore.open(home, "My_World_"), again.seed());
+        try {
+            catalog.delete("My_World_");
+            check(false, "an open world must not be deleted");
+        } catch (IOException e) {
+            check(Files.exists(home.resolve("worlds/My_World_/world.dat")), "open world kept");
+        }
+        server.close();
+        catalog.delete("My_World_");
+        check(!Files.exists(home.resolve("worlds/My_World_")) && Files.exists(home.resolve("worlds/My_World_-2")),
+                "deleted just that one");
+    }
+
+    private static void pausing(Path home) throws Exception {
+        GameServer server = new GameServer(WorldStore.open(home, "paused"), 3);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        server.start();
+        long end = System.currentTimeMillis() + 5000;
+        while (!view.ready() && System.currentTimeMillis() < end) {
+            Thread.sleep(10);
+            view.receive();
+        }
+        server.setPaused(true);
+        Thread.sleep(100);
+        view.receive();
+        float x = view.interpolated(1).x();
+        view.send(new ClientMessage.InputDir(1, 0));
+        Thread.sleep(300);
+        view.receive();
+        check(view.interpolated(1).x() == x, "paused world stands still");
+        server.setPaused(false);
+        Thread.sleep(300);
+        view.receive();
+        check(view.interpolated(1).x() > x, "and carries on");
+        server.close();
     }
 
     private static int water(World world, int z) {

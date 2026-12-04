@@ -115,6 +115,7 @@ public final class GameServer implements AutoCloseable {
     private boolean naturalSpawns = true;
     private boolean dirty;
     private volatile boolean running;
+    private volatile boolean paused;
     private volatile Throwable failure;
     private Thread thread;
     private boolean closed;
@@ -143,6 +144,10 @@ public final class GameServer implements AutoCloseable {
         thread.start();
     }
 
+    public void setPaused(boolean paused) {
+        this.paused = paused;
+    }
+
     /** Non-null if the server thread died. */
     public Throwable failure() {
         return failure;
@@ -152,7 +157,10 @@ public final class GameServer implements AutoCloseable {
         try {
             long next = System.nanoTime();
             while (running) {
-                tick();
+                // Only a lone player may stop time.
+                if (!paused || sessions.size() > 1) {
+                    tick();
+                }
                 next += TICK_NANOS;
                 long now = System.nanoTime();
                 if (now - next > TICK_NANOS * 10) {

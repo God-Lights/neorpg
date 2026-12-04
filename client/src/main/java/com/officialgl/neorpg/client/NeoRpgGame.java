@@ -1,6 +1,6 @@
 package com.officialgl.neorpg.client;
 
-import com.badlogic.gdx.ApplicationAdapter;
+import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.InputAdapter;
 import com.badlogic.gdx.Input.Buttons;
@@ -32,7 +32,7 @@ import com.officialgl.neorpg.server.GameServer;
 import java.util.List;
 import org.lwjgl.glfw.GLFW;
 
-final class NeoRpgGame extends ApplicationAdapter {
+final class NeoRpgGame extends ScreenAdapter {
     private static final String PLAYER_ID = "local";
     private static final float SWING_SECONDS = 0.22f;
 
@@ -85,19 +85,23 @@ final class NeoRpgGame extends ApplicationAdapter {
     private String layerHint = "";
     private SmokeScript script;
 
-    NeoRpgGame(GameServer server, boolean smoke) {
+    private final NeoRpgApp app;
+    private boolean left;
+
+    NeoRpgGame(NeoRpgApp app, GameServer server, boolean smoke) {
+        this.app = app;
         this.server = server;
         this.smoke = smoke;
     }
 
     @Override
-    public void create() {
+    public void show() {
         view = new ClientView(server.connect());
         server.start();
         view.send(new ClientMessage.Join(PLAYER_ID));
-        batch = new SpriteBatch();
-        font = new BitmapFont();
-        art = new Art();
+        batch = app.batch;
+        font = app.font;
+        art = app.art;
         renderer = new WorldRenderer(art);
         hud = new Hud(batch, font, art);
         if (smoke) {
@@ -127,7 +131,10 @@ final class NeoRpgGame extends ApplicationAdapter {
     }
 
     @Override
-    public void render() {
+    public void render(float frameTime) {
+        if (left) {
+            return;
+        }
         if (server.failure() != null) {
             throw new IllegalStateException("the game server stopped", server.failure());
         }
@@ -135,11 +142,13 @@ final class NeoRpgGame extends ApplicationAdapter {
         panelWasOpen = panel != Hud.Panel.NONE;
         if (Gdx.input.isKeyJustPressed(Keys.ESCAPE)) {
             if (panel == Hud.Panel.NONE) {
-                Gdx.app.exit();
+                pause(true);
+            } else if (panel == Hud.Panel.PAUSE) {
+                pause(false);
             } else {
                 closePanel();
             }
-        } else if (Gdx.input.isKeyJustPressed(Keys.E)) {
+        } else if (Gdx.input.isKeyJustPressed(Keys.E) && panel != Hud.Panel.PAUSE) {
             if (panel == Hud.Panel.NONE) {
                 panel = Hud.Panel.INVENTORY;
                 hud.showStation(null);
@@ -169,6 +178,10 @@ final class NeoRpgGame extends ApplicationAdapter {
         Player player = view.interpolated(delta);
         int dirX = axis(Keys.A, Keys.LEFT, Keys.D, Keys.RIGHT);
         int dirY = axis(Keys.S, Keys.DOWN, Keys.W, Keys.UP);
+        if (panel == Hud.Panel.PAUSE) {
+            dirX = 0;
+            dirY = 0;
+        }
         if (script != null) {
             dirX = System.getenv("NEORPG_LEFT") == null ? script.directionX() : -script.directionX();
             dirY = 0;
@@ -469,6 +482,35 @@ final class NeoRpgGame extends ApplicationAdapter {
         view.send(new ClientMessage.OpenChest(x, y, z));
     }
 
+    /** The pause menu also stops the world, so hunger and creatures wait. */
+    void pause(boolean on) {
+        if (on) {
+            stopMining();
+            lastEdit = -1;
+        }
+        panel = on ? Hud.Panel.PAUSE : Hud.Panel.NONE;
+        hud.forgetSelection();
+        server.setPaused(on);
+    }
+
+    /** Whether the world has arrived from the server. */
+    boolean ready() {
+        return view.ready();
+    }
+
+    private void pauseMenu(float width, float height, Hud.Mouse pointer) {
+        hud.box(0, 0, width, height);
+        font.draw(batch, "Game paused", width / 2 - 150, height / 2 + 100, 300, Align.center, false);
+        if (hud.menuButton("Back to game", width / 2 - 150, height / 2 + 20, pointer)) {
+            pause(false);
+        } else if (hud.menuButton("Save and quit to title", width / 2 - 150, height / 2 - 36, pointer)) {
+            left = true;
+            app.leaveWorld();
+        } else if (hud.menuButton("Quit game", width / 2 - 150, height / 2 - 92, pointer)) {
+            Gdx.app.exit();
+        }
+    }
+
     private void closePanel() {
         if (panel == Hud.Panel.CHEST) {
             view.send(new ClientMessage.CloseChest());
@@ -491,7 +533,7 @@ final class NeoRpgGame extends ApplicationAdapter {
                 + "   holding: " + (held == null ? "nothing" : Hud.name(held))
                 + "   FPS " + Gdx.graphics.getFramesPerSecond(), 12, top);
         font.draw(batch, "[WASD] move  [Shift] dig down  [Space] climb up  [LMB] mine  [RMB] place/use/eat  "
-                + "[Q] drop  [E] inventory  [C] skin  [Esc] quit", 12, top - 22);
+                + "[Q] drop  [E] inventory  [C] skin  [Esc] menu", 12, top - 22);
         float delta = Gdx.graphics.getDeltaTime();
         if (view.noticeCount() != seenNotices) {
             seenNotices = view.noticeCount();
@@ -521,9 +563,14 @@ final class NeoRpgGame extends ApplicationAdapter {
         hud.faceY = faceY;
         if (panel != Hud.Panel.NONE) {
             hudView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));
-            hud.panel(panel, view, player, new Hud.Mouse(mouse.x, mouse.y,
+            Hud.Mouse pointer = new Hud.Mouse(mouse.x, mouse.y,
                     panelWasOpen && Gdx.input.isButtonJustPressed(Buttons.LEFT),
-                    panelWasOpen && Gdx.input.isButtonJustPressed(Buttons.RIGHT)), width, height);
+                    panelWasOpen && Gdx.input.isButtonJustPressed(Buttons.RIGHT));
+            if (panel == Hud.Panel.PAUSE) {
+                pauseMenu(width, height, pointer);
+            } else {
+                hud.panel(panel, view, player, pointer, width, height);
+            }
         }
         batch.end();
     }
@@ -543,13 +590,13 @@ final class NeoRpgGame extends ApplicationAdapter {
         return value;
     }
 
+    /** Saves and closes the world. Textures and fonts belong to the app. */
     @Override
     public void dispose() {
+        left = true;
+        Gdx.input.setInputProcessor(null);
         view.send(new ClientMessage.Leave());
         server.close();
-        batch.dispose();
-        font.dispose();
-        art.dispose();
     }
 
     /** Scripted check run by --smoke: place blocks, walk, then dig down or open a panel. */
