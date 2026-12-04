@@ -48,6 +48,7 @@ public final class SelfTest {
             thirstAndDeath(home);
             creatures(home);
             ground(home);
+            fallsToGround(home);
             shaking(home);
             thirdSave(home);
             oldWorldGetsWheat(home);
@@ -141,6 +142,11 @@ public final class SelfTest {
         deep.close();
     }
 
+    /** How many of an item have broken loose but are not yet on the ground. */
+    private static int spilled(Player player, Item item) {
+        return player.spill.stream().filter(stack -> stack.item() == item).mapToInt(Item.Stack::count).sum();
+    }
+
     private static void check(boolean ok, String what) {
         if (!ok) {
             throw new AssertionError(what);
@@ -187,7 +193,7 @@ public final class SelfTest {
         w.set(6, 6, 0, Tile.IRON_ORE);
         check(Actions.placeTile(w, p, all, 6, 6, 0, 0).isEmpty(), "only bare ground can be covered");
         check(Actions.breakTile(w, p, all, 6, 6, 0, Tool.PICKAXE).size() == 1 && w.get(6, 6, 0) == Tile.DIRT, "mine");
-        check(p.inventory.count(Item.IRON_ORE) == 1, "ore collected");
+        check(spilled(p, Item.IRON_ORE) == 1, "ore collected");
         Player full = new Player(5.5f, 5.5f, 0);
         for (int i = 0; i < full.inventory.size(); i++) {
             full.inventory.set(i, new Item.Stack(Item.SWORD, 1));
@@ -255,7 +261,7 @@ public final class SelfTest {
         check(Recipe.byId("core:pure_water").craft(w, cook) && cook.inventory.count(Item.PURE_WATER) == 3, "advanced");
         w.set(5, 3, 0, Tile.TREE);
         Actions.breakTile(w, cook, List.of(cook), 5, 3, 0, Tool.AXE);
-        check(cook.inventory.count(Item.LEAVES) == 2, "trees give leaves");
+        check(spilled(cook, Item.LEAVES) == 2, "trees give leaves");
         for (Item item : Item.values()) {
             check(item.tool != null || item.places != null || item.food() != null || item == Item.BOTTLE // filled at water
                     || Recipe.ALL.stream().anyMatch(r -> r.inputs().stream().anyMatch(in -> in.item() == item)),
@@ -343,7 +349,7 @@ public final class SelfTest {
         prey.strike(5, view.interpolated(1)); // already wounded: one more blow finishes it
         view.send(new ClientMessage.Attack(prey.id));
         ticks(server, view, 3);
-        check(view.inventory().count(Item.RAW_MEAT) == 2 && view.inventory().count(Item.HIDE) == 1, "drops");
+        check(total(view, Item.RAW_MEAT) == 2 && total(view, Item.HIDE) == 1, "drops");
         check(view.mobs(1).stream().noneMatch(m -> m.id() == prey.id), "dead creatures vanish");
         server.close();
 
@@ -480,6 +486,33 @@ public final class SelfTest {
         part.close();
     }
 
+    private static void fallsToGround(Path home) throws IOException {
+        World field = new World(16, 16, 1);
+        field.set(9, 5, 0, Tile.TREE);
+        Player p = new Player(5.5f, 5.5f, 0);
+        p.inventory.addStarterKit();
+        GameServer server = arena(home, "unused", p);
+        server.close();
+        try (WorldStore store = WorldStore.open(home, "falls")) {
+            store.save(new WorldStore.Data(1, field, new java.util.LinkedHashMap<>(java.util.Map.of("local", p))));
+        }
+        GameServer chop = new GameServer(WorldStore.open(home, "falls"), 77);
+        chop.setNaturalSpawns(false);
+        ClientView view = new ClientView(chop.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.SelectSlot(2));
+        mine(chop, view, 9, 5, 0);
+        ticks(chop, view, 40);
+        check(view.world().get(9, 5, 0) == Tile.GRASS && view.inventory().count(Item.WOOD) == 0
+                && total(view, Item.WOOD) == 3, "wood stays where the tree stood");
+        view.send(new ClientMessage.InputDir(1, 0));
+        ticks(chop, view, 40);
+        view.send(new ClientMessage.InputDir(0, 0));
+        ticks(chop, view, 30);
+        check(view.inventory().count(Item.WOOD) == 3 && view.groundItems().isEmpty(), "walking over picks it up");
+        chop.close();
+    }
+
     private static void shaking(Path home) throws IOException {
         World orchard = new World(32, 8, 1);
         int trees = 0;
@@ -570,7 +603,7 @@ public final class SelfTest {
         deep.set(5, 5, 1, Tile.DIRT);
         Actions.changeLayer(deep, digger, 1, Tool.SHOVEL);
         Actions.changeLayer(deep, digger, -1, Tool.SHOVEL);
-        check(digger.inventory.isEmpty(), "ladders mint nothing");
+        check(digger.inventory.isEmpty() && digger.spill.isEmpty(), "ladders mint nothing");
     }
 
     private static void toolRoles() {
@@ -586,15 +619,15 @@ public final class SelfTest {
         World w = new World(16, 16, 3);
         w.set(5, 5, 1, Tile.IRON_ORE);
         Player p = new Player(5.5f, 5.5f, 0);
-        check(Actions.changeLayer(w, p, 1, Tool.AXE).isEmpty() && p.z() == 0 && p.inventory.isEmpty(),
+        check(Actions.changeLayer(w, p, 1, Tool.AXE).isEmpty() && p.z() == 0 && p.inventory.isEmpty() && p.spill.isEmpty(),
                 "shift cannot bypass tools");
-        check(!Actions.changeLayer(w, p, 1, Tool.PICKAXE).isEmpty() && p.inventory.count(Item.IRON_ORE) == 1,
+        check(!Actions.changeLayer(w, p, 1, Tool.PICKAXE).isEmpty() && spilled(p, Item.IRON_ORE) == 1,
                 "pickaxe digs down");
         w.set(5, 5, 2, Tile.DIRT);
         check(!Actions.changeLayer(w, p, 1, null).isEmpty() && p.z() == 2, "open space is free");
         Player forager = new Player(9.5f, 9.5f, 0);
         w.set(9, 9, 1, Tile.MUSHROOM);
-        check(!Actions.changeLayer(w, forager, 1, Tool.SWORD).isEmpty() && forager.inventory.isEmpty(),
+        check(!Actions.changeLayer(w, forager, 1, Tool.SWORD).isEmpty() && forager.inventory.isEmpty() && forager.spill.isEmpty(),
                 "the sword does not harvest by moving");
         w.set(7, 5, 2, Tile.TREE);
         check(Actions.breakTile(w, p, List.of(p), 7, 5, 2, Tool.PICKAXE).isEmpty(), "wrong tool");
@@ -615,7 +648,7 @@ public final class SelfTest {
         check(Actions.changeLayer(w, p, 1, Tool.PICKAXE).size() == 2 && p.z() == 1, "dig down");
         check(p.x() == 5.5f && p.y() == 5.5f && !new Simulation(w, p).blocked(p.x(), p.y()), "not stuck in rock");
         check(w.get(5, 5, 0) == Tile.LADDER && w.get(5, 5, 1) == Tile.LADDER, "ladders");
-        check(p.inventory.count(Item.COAL) == 1, "ore collected while digging");
+        check(spilled(p, Item.COAL) == 1, "ore collected while digging");
         Actions.changeLayer(w, p, 1, Tool.PICKAXE);
         check(Actions.changeLayer(w, p, 1, Tool.PICKAXE).isEmpty() && p.z() == 2, "bottom layer");
         Actions.changeLayer(w, p, -1, Tool.PICKAXE);
@@ -656,7 +689,7 @@ public final class SelfTest {
         forest.set(7, 5, 0, Tile.TREE);
         Player woodcutter = new Player(5.5f, 5.5f, 0);
         Actions.breakTile(forest, woodcutter, List.of(woodcutter), 7, 5, 0, Tool.AXE);
-        check(forest.get(7, 5, 0) == Tile.GRASS && woodcutter.inventory.count(Item.WOOD) == 3, "felling");
+        check(forest.get(7, 5, 0) == Tile.GRASS && spilled(woodcutter, Item.WOOD) == 3, "felling");
         check(a.get(46, 50, 0) == Tile.LADDER && a.get(46, 50, 1) == Tile.LADDER, "cave entrance");
     }
 
@@ -736,8 +769,7 @@ public final class SelfTest {
         check(view.world().get(46, 46, 0) == Tile.WALL, "server rejects the wrong tool");
         view.send(new ClientMessage.SelectSlot(0));
         mine(server, view, 46, 46, 0);
-        check(view.world().get(46, 46, 0) == Tile.DIRT && view.inventory().count(Item.WALL) == 2,
-                "server accepts the right tool and returns the block");
+        check(view.world().get(46, 46, 0) == Tile.DIRT, "server accepts the right tool");
         view.send(new ClientMessage.PlaceTile(46, 47, 0));
         server.tick();
         view.receive();

@@ -4,9 +4,9 @@ package com.officialgl.neorpg.core;
 public final class GroundItem {
     /** Lying around longer than this, it is gone. */
     public static final int LIFETIME = 60 * 60 * 5;
-    public static final float PICKUP_RANGE = 0.9f;
+    public static final float PICKUP_RANGE = 1.25f;
     /** Thrown things land just out of reach. */
-    public static final float THROW_DISTANCE = 1.4f;
+    public static final float THROW_DISTANCE = 1.7f;
     /** How long something a player threw away cannot be picked up again. */
     public static final int THROW_DELAY = 90;
     public static final int FALL_DELAY = 20;

@@ -12,7 +12,7 @@ public final class Actions {
     private Actions() {
     }
 
-    /** Breaking leaves floor behind and collects the drop; what does not fit spills. */
+    /** Breaking leaves floor behind; the drop falls into the player's spill. */
     public static List<Change> breakTile(World world, Player actor, Collection<Player> players,
             int x, int y, int z, Tool held) {
         if (!Rules.canBreak(world, actor, players, x, y, z, held)) {
@@ -67,14 +67,9 @@ public final class Actions {
         collect(player, Item.dropsOf(replaced));
     }
 
-    /** Puts stacks in the inventory; whatever does not fit goes into the player's spill. */
+    /** Nothing goes straight into the bag: it is left in the spill, and the server drops it. */
     public static void collect(Player player, List<Item.Stack> stacks) {
-        for (Item.Stack stack : stacks) {
-            int left = player.inventory.fill(stack.item(), stack.count());
-            if (left > 0) {
-                player.spill.add(new Item.Stack(stack.item(), left));
-            }
-        }
+        player.spill.addAll(stacks);
     }
 
     private static Change apply(World world, int x, int y, int z, Tile tile) {
