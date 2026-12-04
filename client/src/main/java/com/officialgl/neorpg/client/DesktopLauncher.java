@@ -3,6 +3,7 @@ package com.officialgl.neorpg.client;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.officialgl.neorpg.core.Item;
+import com.officialgl.neorpg.core.MobType;
 import com.officialgl.neorpg.server.GameServer;
 import com.officialgl.neorpg.server.WorldStore;
 import java.io.IOException;
@@ -45,6 +46,12 @@ public final class DesktopLauncher {
                     server.give("local", Item.PLANKS, 20);
                     server.give("local", Item.IRON_ORE, 4);
                     server.give("local", Item.STONE, 30);
+                    server.setNaturalSpawns(false);
+                    if (System.getenv("NEORPG_MOBS") != null) {
+                        server.spawnMob(MobType.BOAR, 47.5f, 49.5f, 0);
+                        server.spawnMob(MobType.SLIME, 55.5f, 49.5f, 0);
+                        server.spawnMob(MobType.SKELETON, 53.5f, 45.5f, 0);
+                    }
                 }
             } catch (IOException e) {
                 store.close();
@@ -61,7 +68,8 @@ public final class DesktopLauncher {
         Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
         config.setTitle("NEORPG");
         config.setWindowedMode(1280, 720);
-        config.useVsync(true);
+        // A hidden or locked screen throttles vsync to a crawl, which would skew the timed smoke run.
+        config.useVsync(!smoke);
         config.setForegroundFPS(120);
         try {
             new Lwjgl3Application(new NeoRpgGame(server, smoke), config);

@@ -19,6 +19,8 @@ import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import com.officialgl.neorpg.core.ClientView;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
+import com.officialgl.neorpg.core.Mob;
+import com.officialgl.neorpg.core.MobType;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Pos;
 import com.officialgl.neorpg.core.Rules;
@@ -69,6 +71,10 @@ final class NeoRpgGame extends ApplicationAdapter {
     private float noticeTime;
     private int lastHealth = 20;
     private float hurtTime;
+    private List<ClientView.MobView> mobs = List.of();
+    private float strikeWait;
+    /** The smoke run mines this tile as if the mouse were held on it. */
+    private Pos forced;
     private int digFrom = -1;
     private int sentSlot = -1;
     /** Why the thing under the mouse cannot be mined right now. */
@@ -233,7 +239,8 @@ final class NeoRpgGame extends ApplicationAdapter {
         batch.begin();
         WorldRenderer.Pose pose = new WorldRenderer.Pose(art.skins.get(skin), faceX, faceY, walkTime, swing,
                 heldItem());
-        renderer.draw(batch, view.world(), player, pose,
+        mobs = view.mobs(Gdx.graphics.getDeltaTime());
+        renderer.draw(batch, view.world(), player, pose, mobs,
                 worldView.getWorldWidth() / 2, worldView.getWorldHeight() / 2);
         editAtMouse(player);
         batch.setColor(Color.WHITE);
@@ -254,8 +261,8 @@ final class NeoRpgGame extends ApplicationAdapter {
             return;
         }
         worldView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));
-        int tx = (int) Math.floor(mouse.x);
-        int ty = (int) Math.floor(mouse.y);
+        int tx = forced != null ? forced.x() : (int) Math.floor(mouse.x);
+        int ty = forced != null ? forced.y() : (int) Math.floor(mouse.y);
         int z = player.z();
         Item held = heldItem();
         Tool tool = miningTool();
@@ -265,7 +272,18 @@ final class NeoRpgGame extends ApplicationAdapter {
         batch.setColor(canBreak ? new Color(1, 1, 1, 0.25f) : new Color(1, 0.2f, 0.2f, 0.2f));
         batch.draw(art.white, tx, ty, 1, 1);
 
-        boolean breaking = Gdx.input.isButtonPressed(Buttons.LEFT);
+        boolean breaking = forced != null || Gdx.input.isButtonPressed(Buttons.LEFT);
+        // A creature under the mouse takes the left button before any block does.
+        strikeWait -= Gdx.graphics.getDeltaTime();
+        ClientView.MobView aimed = forced == null ? mobAt(mouse.x, mouse.y, player) : null;
+        if (aimed != null && breaking) {
+            if (strikeWait <= 0) {
+                strikeWait = 0.52f;
+                view.send(new ClientMessage.Attack(aimed.id()));
+            }
+            stopMining();
+            breaking = false;
+        }
         // Only explain when the player actually tries, so the hint is not always on screen.
         hint = "";
         if (breaking && inReach && !canBreak && target != Tile.DIRT) {
@@ -384,6 +402,18 @@ final class NeoRpgGame extends ApplicationAdapter {
                     + Math.min(99, (int) (digTime / target.hardness() * 100)) + "%";
             layerHintTime = 0.15f;
         }
+    }
+
+    /** The creature under a point that is close enough to hit, or null. */
+    private ClientView.MobView mobAt(float x, float y, Player player) {
+        for (ClientView.MobView mob : mobs) {
+            float bottom = mob.y() - mob.type().size / 2;
+            if (Math.abs(x - mob.x()) <= 0.55f && y >= bottom && y <= bottom + 1.3f
+                    && Math.hypot(mob.x() - player.x(), mob.y() - player.y()) <= Mob.STRIKE_RANGE) {
+                return mob;
+            }
+        }
+        return null;
     }
 
     private Item heldItem() {
@@ -543,7 +573,13 @@ final class NeoRpgGame extends ApplicationAdapter {
                 print("after walking", player);
                 String shot = System.getenv("NEORPG_SHOT");
                 saveScreenshot(shot == null ? null : shot.replace(".png", "-surface.png"));
-                if (panel == null) {
+                if ("mine".equals(panel)) {
+                    int x = (int) Math.floor(player.x()) - 1;
+                    int y = (int) Math.floor(player.y()) + 1;
+                    place(4, x, y);
+                    game.select(0);
+                    game.forced = new Pos(x, y, 0);
+                } else if (panel == null) {
                     digging = true; // the same path as holding Shift
                 } else if (panel.equals("chest")) {
                     game.openChest(wallX + 4, wallY + 1, 0);
@@ -554,7 +590,7 @@ final class NeoRpgGame extends ApplicationAdapter {
                     Gdx.input.setCursorPosition(Gdx.graphics.getWidth() / 2 - 150, 140);
                 }
                 step = 2;
-            } else if (step == 2 && elapsed > 4.5f) {
+            } else if (step == 2 && elapsed > ("mine".equals(panel) ? 2.75f : 4.5f)) {
                 print("end", player);
                 System.out.println("[smoke] inventory: " + game.view.inventory().ids().stream()
                         .filter(id -> !id.isEmpty()).count() + " stacks, planks "

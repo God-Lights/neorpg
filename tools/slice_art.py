@@ -561,6 +561,76 @@ def build_survival():
     (OUT / "objects/mana_furnace.png").unlink()
 
 
+def build_mobs():
+    """Placeholder creatures, three views each (side faces right), until a sheet exists."""
+    (OUT / "mobs").mkdir(parents=True, exist_ok=True)
+    o = OUTLINE
+    white = (244, 244, 236, 255)
+
+    def save(name, view, image):
+        image.resize((image.width * 2, image.height * 2), Image.NEAREST).save(OUT / "mobs" / f"{name}_{view}.png")
+
+    for view in ("front", "side", "back"):
+        fur, dark, snout = (140, 94, 62, 255), (96, 62, 42, 255), (214, 150, 128, 255)
+        im = Image.new("RGBA", (24, 20))
+        d = ImageDraw.Draw(im)
+        if view == "side":
+            for x in (4, 7, 14, 17):
+                d.rectangle((x, 14, x + 2, 19), fill=dark, outline=o)
+            d.ellipse((1, 4, 19, 17), fill=fur, outline=o)
+            d.line((4, 5, 13, 4), fill=dark, width=2)
+            d.ellipse((13, 5, 22, 15), fill=fur, outline=o)
+            d.rectangle((20, 9, 23, 13), fill=snout, outline=o)
+            d.polygon([(15, 6), (16, 2), (19, 5)], fill=dark, outline=o)
+            d.point((18, 8), fill=o)
+            d.line((20, 14, 22, 12), fill=white)
+        else:
+            for x in (6, 15):
+                d.rectangle((x, 14, x + 3, 19), fill=dark, outline=o)
+            d.ellipse((4, 3, 20, 17), fill=fur, outline=o)
+            for x in (5, 16):
+                d.polygon([(x, 7), (x + 1, 1), (x + 4, 5)], fill=dark, outline=o)
+            if view == "front":
+                d.ellipse((8, 9, 16, 15), fill=snout, outline=o)
+                for x in (10, 13):
+                    d.point((x, 12), fill=o)
+                for x in (8, 16):
+                    d.point((x, 8), fill=o)
+                d.line((7, 15, 8, 12), fill=white)
+                d.line((17, 15, 16, 12), fill=white)
+            else:
+                d.line((12, 4, 12, 12), fill=dark, width=2)
+        save("boar", view, im)
+
+        body, shine = (92, 196, 92, 235), (206, 250, 196, 255)
+        im = Image.new("RGBA", (20, 16))
+        d = ImageDraw.Draw(im)
+        d.chord((1, 1, 18, 28), 180, 360, fill=body, outline=o)
+        d.line((5, 5, 7, 3), fill=shine, width=2)
+        if view != "back":
+            for x in ((7, 12) if view == "front" else (13,)):
+                d.rectangle((x, 8, x + 1, 10), fill=o)
+        save("slime", view, im)
+
+        bone, shade = (226, 220, 198, 255), (166, 158, 138, 255)
+        im = Image.new("RGBA", (18, 32))
+        d = ImageDraw.Draw(im)
+        for x in (5, 11):
+            d.rectangle((x, 22, x + 1, 31), fill=bone, outline=o)
+        d.rectangle((4, 20, 13, 23), fill=shade, outline=o)
+        d.line((9, 12, 9, 21), fill=bone, width=2)
+        for y in (13, 16):
+            d.rectangle((4, y, 13, y + 1), fill=bone, outline=o)
+        for x in (2, 14):
+            d.rectangle((x, 12, x + 1, 22), fill=bone, outline=o)
+        d.ellipse((3, 0, 14, 11), fill=bone, outline=o)
+        if view != "back":
+            for x in ((5, 10) if view == "front" else (10,)):
+                d.rectangle((x, 4, x + 2, 6), fill=(60, 20, 30, 255))
+            d.line((7, 9, 11, 9), fill=o)
+        save("skeleton", view, im)
+
+
 def tile_preview(path):
     names = sorted(p.stem for p in (OUT / "tiles").glob("*.png"))
     objects = sorted(p.stem for p in (OUT / "objects").glob("*.png"))
@@ -610,6 +680,7 @@ if __name__ == "__main__":
     build_tiles()
     build_tools()
     build_survival()
+    build_mobs()
     build_effects()
     if len(sys.argv) > 1:
         contact_sheet(sys.argv[1] + "/skins.png")

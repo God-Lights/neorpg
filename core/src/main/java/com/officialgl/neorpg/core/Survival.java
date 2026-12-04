@@ -16,6 +16,9 @@ public final class Survival {
     }
 
     public static void tick(Player player) {
+        if (player.health <= 0) {
+            return; // no healing back from a fatal blow
+        }
         player.hunger = clamp(player.hunger - HUNGER_PER_SECOND * Simulation.TICK);
         player.thirst = clamp(player.thirst - THIRST_PER_SECOND * Simulation.TICK);
         float change = 0;

@@ -43,6 +43,9 @@ public sealed interface ClientMessage {
     record QuickMove(int from, int slot) implements ClientMessage {
     }
 
+    record Attack(int mobId) implements ClientMessage {
+    }
+
     /** Eat or drink what is in the selected slot. */
     record Consume() implements ClientMessage {
     }

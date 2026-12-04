@@ -4,6 +4,8 @@ import com.officialgl.neorpg.core.Actions;
 import com.officialgl.neorpg.core.ClientView;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
+import com.officialgl.neorpg.core.Mob;
+import com.officialgl.neorpg.core.MobType;
 import com.officialgl.neorpg.core.Pos;
 import com.officialgl.neorpg.core.Recipe;
 import com.officialgl.neorpg.core.Player;
@@ -42,6 +44,8 @@ public final class SelfTest {
             corruptSave(home);
             miningTime(home);
             thirstAndDeath(home);
+            creatures(home);
+            oldWorldGetsWheat(home);
             oldSave(home);
             secondSave(home);
             buriedOre(home);
@@ -211,6 +215,9 @@ public final class SelfTest {
         Survival.consume(p, slot, 0.1f);
         check(p.health == before - 3, "dirty water can make you ill");
         check(!Survival.consume(p, 29, 0f), "nothing to eat");
+        p.health = 0;
+        Survival.tick(p);
+        check(p.health == 0, "a fatal blow is not healed away");
 
         w.set(7, 5, 0, Tile.CAMPFIRE);
         Player cook = new Player(5.5f, 5.5f, 0);
@@ -273,6 +280,98 @@ public final class SelfTest {
         grim.close();
         try (WorldStore store = WorldStore.open(home, "death")) {
             check(store.loadOrCreate(1).players().get("local").thirst < 20, "bars are saved");
+        }
+    }
+
+    /** An open 16x16 world holding one player, with only the creatures the test places. */
+    private static GameServer arena(Path home, String name, Player player) throws IOException {
+        try (WorldStore store = WorldStore.open(home, name)) {
+            store.save(new WorldStore.Data(1, new World(16, 16, 1),
+                    new java.util.LinkedHashMap<>(java.util.Map.of("local", player))));
+        }
+        GameServer server = new GameServer(WorldStore.open(home, name), 11);
+        server.setNaturalSpawns(false);
+        return server;
+    }
+
+    private static void creatures(Path home) throws IOException {
+        Player hunter = new Player(5.5f, 5.5f, 0);
+        hunter.inventory.addStarterKit();
+        GameServer server = arena(home, "hunt", hunter);
+        Mob boar = server.spawnMob(MobType.BOAR, 7.0f, 5.5f, 0);
+        Mob far = server.spawnMob(MobType.BOAR, 13.5f, 13.5f, 0);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.SelectSlot(1)); // sword
+        view.send(new ClientMessage.Attack(far.id));
+        view.send(new ClientMessage.Attack(boar.id));
+        view.send(new ClientMessage.Attack(boar.id));
+        ticks(server, view, 1);
+        check(far.health() == 10, "cannot hit from afar");
+        check(boar.health() == 5, "sword damage, and a cooldown between blows");
+        ticks(server, view, 3);
+        check(view.mobs(1).size() == 2, "client sees creatures");
+        float before = (float) Math.hypot(boar.x() - 5.5f, boar.y() - 5.5f);
+        ticks(server, view, 8);
+        check(Math.hypot(boar.x() - 5.5f, boar.y() - 5.5f) > before, "a hurt animal flees");
+        ticks(server, view, 22);
+        // It may have run out of reach; bring the hunter back to it.
+        Mob prey = server.spawnMob(MobType.BOAR, view.interpolated(1).x() + 1, view.interpolated(1).y(), 0);
+        prey.strike(5, view.interpolated(1)); // already wounded: one more blow finishes it
+        view.send(new ClientMessage.Attack(prey.id));
+        ticks(server, view, 3);
+        check(view.inventory().count(Item.RAW_MEAT) == 2 && view.inventory().count(Item.HIDE) == 1, "drops");
+        check(view.mobs(1).stream().noneMatch(m -> m.id() == prey.id), "dead creatures vanish");
+        server.close();
+
+        Player victim = new Player(5.5f, 5.5f, 0);
+        GameServer cave = arena(home, "bite", victim);
+        Mob slime = cave.spawnMob(MobType.SLIME, 9.5f, 5.5f, 0);
+        cave.spawnMob(MobType.SLIME, 9.5f, 5.6f, 0);
+        ClientView hurt = new ClientView(cave.connect());
+        hurt.send(new ClientMessage.Join("local"));
+        ticks(cave, hurt, 1);
+        int ticks = 0;
+        while (hurt.stats().health() == 20 && ticks++ < 600) {
+            ticks(cave, hurt, 1);
+        }
+        check(Math.hypot(slime.x() - 5.5f, slime.y() - 5.5f) < 1.5, "a hostile creature comes over");
+        check(hurt.stats().health() >= 18 && hurt.stats().health() < 20, "two at once only bite once");
+        for (int i = 0; i < 60 * 20; i++) {
+            ticks(cave, hurt, 1);
+        }
+        check(hurt.notice().startsWith("You died") && hurt.stats().health() == 20, "they can kill");
+        cave.close();
+
+        World walled = new World(16, 16, 1);
+        walled.set(6, 5, 0, Tile.WALL);
+        check(!new Mob(1, MobType.BOAR, 7.4f, 5.5f, 0).canBeStruckBy(walled, new Player(5.5f, 5.5f, 0)),
+                "no hitting through walls");
+
+        GameServer wild = new GameServer(WorldStore.open(home, "wild"), 3);
+        ClientView walker = new ClientView(wild.connect());
+        walker.send(new ClientMessage.Join("local"));
+        ticks(wild, walker, 60 * 30);
+        List<ClientView.MobView> seen = walker.mobs(1);
+        check(!seen.isEmpty() && seen.size() <= 4 && seen.stream().allMatch(m -> m.type() == MobType.BOAR),
+                "animals appear on the surface, a few at most");
+        wild.close();
+    }
+
+    private static void oldWorldGetsWheat(Path home) throws IOException {
+        try (WorldStore store = WorldStore.open(home, "bare")) {
+            store.save(new WorldStore.Data(1, new World(64, 64, 1), new java.util.LinkedHashMap<>()));
+        }
+        new GameServer(WorldStore.open(home, "bare"), 4).close();
+        try (WorldStore store = WorldStore.open(home, "bare")) {
+            World world = store.loadOrCreate(1).world();
+            int count = 0;
+            for (int y = 0; y < 64; y++) {
+                for (int x = 0; x < 64; x++) {
+                    count += world.get(x, y, 0) == Tile.WHEAT ? 1 : 0;
+                }
+            }
+            check(count >= 40, "old worlds get wheat");
         }
     }
 
@@ -419,6 +518,11 @@ public final class SelfTest {
             for (String view : List.of("front", "side", "back")) {
                 check(skins.getProperty(skin + "." + view) != null && Files.exists(
                         pack.resolve("textures/skins/" + skin + "/" + view + ".png")), skin + " " + view);
+            }
+        }
+        for (MobType type : MobType.values()) {
+            for (String side : List.of("front", "side", "back")) {
+                check(Files.exists(pack.resolve("textures/mobs/" + type.shortName() + "_" + side + ".png")), type + side);
             }
         }
         for (Item item : Item.values()) {

@@ -8,6 +8,7 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Disposable;
 import com.officialgl.neorpg.core.Item;
+import com.officialgl.neorpg.core.MobType;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.Tool;
 import java.io.IOException;
@@ -46,6 +47,14 @@ final class Art implements Disposable {
     private final EnumMap<Item, TextureRegion> itemArt = new EnumMap<>(Item.class);
     final TextureRegion white;
     final TextureRegion[] cracks;
+    private final EnumMap<MobType, MobArt> mobs = new EnumMap<>(MobType.class);
+    /** side faces right. */
+    record MobArt(TextureRegion front, TextureRegion side, TextureRegion back) {
+    }
+
+    MobArt mob(MobType type) {
+        return mobs.get(type);
+    }
 
     Art() {
         FileHandle pack = Gdx.files.local("packs/core");
@@ -77,6 +86,11 @@ final class Art implements Disposable {
             if (own.exists()) {
                 itemArt.put(item, load(own));
             }
+        }
+        for (MobType type : MobType.values()) {
+            String path = "mobs/" + type.shortName();
+            mobs.put(type, new MobArt(load(textures.child(path + "_front.png")),
+                    load(textures.child(path + "_side.png")), load(textures.child(path + "_back.png"))));
         }
         cracks = load(textures.child("effects/crack.png")).split(TILE, TILE)[0];
         Pixmap dot = new Pixmap(1, 1, Pixmap.Format.RGBA8888);

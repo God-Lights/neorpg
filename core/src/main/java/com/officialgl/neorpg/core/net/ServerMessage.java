@@ -26,6 +26,13 @@ public sealed interface ServerMessage {
     record Stats(int health, int hunger, int thirst) implements ServerMessage {
     }
 
+    /** Every creature near the player on their layer. */
+    record Mobs(List<MobState> mobs) implements ServerMessage {
+    }
+
+    record MobState(int id, String type, float x, float y, int health, boolean hurt) {
+    }
+
     record ChestClosed() implements ServerMessage {
     }
 

@@ -4,6 +4,10 @@ import com.officialgl.neorpg.core.net.ClientMessage;
 import com.officialgl.neorpg.core.net.Connection;
 import com.officialgl.neorpg.core.net.ServerMessage;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /** The client's own copy of the game, built only from server messages. */
 public final class ClientView {
@@ -14,6 +18,8 @@ public final class ClientView {
     private double renderTick;
     private String notice = "";
     private int noticeCount;
+    private final Map<Integer, SeenMob> mobs = new LinkedHashMap<>();
+    private float sinceMobs;
     private ServerMessage.Stats stats = new ServerMessage.Stats(20, 20, 20);
     private Inventory inventory = new Inventory(Inventory.PLAYER_SLOTS);
     private Inventory chest;
@@ -67,8 +73,49 @@ public final class ClientView {
                     noticeCount++;
                 }
                 case ServerMessage.Stats update -> stats = update;
+                case ServerMessage.Mobs update -> receiveMobs(update);
             }
         }
+    }
+
+    private void receiveMobs(ServerMessage.Mobs update) {
+        Map<Integer, SeenMob> next = new LinkedHashMap<>();
+        for (ServerMessage.MobState state : update.mobs()) {
+            SeenMob old = mobs.get(state.id());
+            float fromX = old == null ? state.x() : old.to.x();
+            float fromY = old == null ? state.y() : old.to.y();
+            int faceX = old == null ? 0 : old.faceX;
+            int faceY = old == null ? -1 : old.faceY;
+            float dx = state.x() - fromX;
+            float dy = state.y() - fromY;
+            if (Math.abs(dx) + Math.abs(dy) > 0.01f) {
+                faceX = Math.abs(dx) >= Math.abs(dy) ? (int) Math.signum(dx) : 0;
+                faceY = faceX != 0 ? 0 : (int) Math.signum(dy);
+            }
+            next.put(state.id(), new SeenMob(fromX, fromY, state, faceX, faceY));
+        }
+        mobs.clear();
+        mobs.putAll(next);
+        sinceMobs = 0;
+    }
+
+    /** Creatures to draw, eased from the previous report to the newest one. */
+    public List<MobView> mobs(float delta) {
+        sinceMobs += delta;
+        float alpha = Math.min(1, sinceMobs / (3 * Simulation.TICK));
+        List<MobView> views = new ArrayList<>(mobs.size());
+        for (SeenMob mob : mobs.values()) {
+            views.add(new MobView(mob.to.id(), MobType.byId(mob.to.type()),
+                    mob.fromX + (mob.to.x() - mob.fromX) * alpha, mob.fromY + (mob.to.y() - mob.fromY) * alpha,
+                    mob.to.health(), mob.to.hurt(), mob.faceX, mob.faceY));
+        }
+        return views;
+    }
+
+    public record MobView(int id, MobType type, float x, float y, int health, boolean hurt, int faceX, int faceY) {
+    }
+
+    private record SeenMob(float fromX, float fromY, ServerMessage.MobState to, int faceX, int faceY) {
     }
 
     public Inventory inventory() {

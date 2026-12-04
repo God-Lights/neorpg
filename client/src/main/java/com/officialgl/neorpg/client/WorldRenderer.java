@@ -2,10 +2,14 @@ package com.officialgl.neorpg.client;
 
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.officialgl.neorpg.core.ClientView;
 import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.World;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 
 /** Draws one layer of the world and the player with the held item. Units are tiles. */
 final class WorldRenderer {
@@ -22,7 +26,12 @@ final class WorldRenderer {
     record Pose(Art.Skin skin, int faceX, int faceY, float walkTime, float swing, Item held) {
     }
 
-    void draw(SpriteBatch batch, World world, Player player, Pose pose, float halfW, float halfH) {
+    void draw(SpriteBatch batch, World world, Player player, Pose pose, List<ClientView.MobView> mobs,
+            float halfW, float halfH) {
+        // Back to front, so nearer creatures cover farther ones.
+        List<ClientView.MobView> waiting = new ArrayList<>(mobs);
+        waiting.sort(Comparator.comparingDouble(ClientView.MobView::y).reversed());
+        int drawn = 0;
         int z = player.z();
         // Deeper layers are darker.
         float light = Math.max(0.5f, 1f - z * 0.07f);
@@ -51,6 +60,9 @@ final class WorldRenderer {
         int playerRow = (int) Math.floor(player.y());
         boolean playerDrawn = false;
         for (int y = maxY; y >= minY; y--) {
+            while (drawn < waiting.size() && y < (int) Math.floor(waiting.get(drawn).y())) {
+                mob(batch, waiting.get(drawn++), light);
+            }
             if (!playerDrawn && y < playerRow) {
                 player(batch, player, pose, light);
                 playerDrawn = true;
@@ -66,10 +78,30 @@ final class WorldRenderer {
                 }
             }
         }
+        while (drawn < waiting.size()) {
+            mob(batch, waiting.get(drawn++), light);
+        }
         if (!playerDrawn) {
             player(batch, player, pose, light);
         }
         batch.setColor(1, 1, 1, 1);
+    }
+
+    private void mob(SpriteBatch batch, ClientView.MobView mob, float light) {
+        Art.MobArt images = art.mob(mob.type());
+        TextureRegion region = mob.faceX() != 0 ? images.side() : mob.faceY() > 0 ? images.back() : images.front();
+        float w = region.getRegionWidth() * PIXEL;
+        float h = region.getRegionHeight() * PIXEL;
+        float bottom = mob.y() - mob.type().size / 2;
+        batch.setColor(light, mob.hurt() ? light * 0.35f : light, mob.hurt() ? light * 0.35f : light, 1f);
+        draw(batch, region, mob.x() - w / 2, bottom, 0, 0, w, h, 0, mob.faceX() < 0);
+        if (mob.health() < mob.type().health) {
+            batch.setColor(0, 0, 0, 0.8f);
+            batch.draw(art.white, mob.x() - 0.45f, bottom + h + 0.05f, 0.9f, 0.12f);
+            batch.setColor(0.9f, 0.2f, 0.2f, 1);
+            batch.draw(art.white, mob.x() - 0.43f, bottom + h + 0.07f, 0.86f * mob.health() / mob.type().health, 0.08f);
+        }
+        batch.setColor(light, light, light, 1f);
     }
 
     private static Tile floorUnder(Tile object, int z) {

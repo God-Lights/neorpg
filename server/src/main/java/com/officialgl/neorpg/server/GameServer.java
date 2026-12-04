@@ -3,6 +3,8 @@ package com.officialgl.neorpg.server;
 import com.officialgl.neorpg.core.Actions;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
+import com.officialgl.neorpg.core.Mob;
+import com.officialgl.neorpg.core.MobType;
 import com.officialgl.neorpg.core.Player;
 import com.officialgl.neorpg.core.Pos;
 import com.officialgl.neorpg.core.Recipe;
@@ -36,6 +38,15 @@ public final class GameServer implements AutoCloseable {
     private static final int WHEAT_EVERY = 60 * 20;
     private static final int WHEAT_ENOUGH = 40;
     private static final float APPLE_CHANCE = 0.25f;
+    private static final int STRIKE_COOLDOWN = 30;
+    /** After being bitten a player cannot be hurt again for this long. */
+    private static final int GRACE = 30;
+    private static final int SPAWN_EVERY = 90;
+    private static final int MOBS_SENT_EVERY = 3;
+    private static final float NEARBY = 24;
+    private static final float FORGET = 36;
+    private static final int SURFACE_MOBS = 4;
+    private static final int CAVE_MOBS = 5;
     private static final Pattern PLAYER_ID = Pattern.compile("[A-Za-z0-9_-]{1,32}");
 
     private static final class Session {
@@ -48,6 +59,8 @@ public final class GameServer implements AutoCloseable {
         Pos chest;
         Job job;
         long usedAt = -USE_COOLDOWN;
+        long struckAt = -STRIKE_COOLDOWN;
+        long bittenAt = -GRACE;
         ServerMessage.Stats sentStats;
 
         Tool tool() {
@@ -81,6 +94,10 @@ public final class GameServer implements AutoCloseable {
     private final List<Session> sessions = new CopyOnWriteArrayList<>();
     private long tick;
     private final Random random;
+    /** Creatures are not saved: they come and go around players. */
+    private final List<Mob> mobs = new ArrayList<>();
+    private int nextMob = 1;
+    private boolean naturalSpawns = true;
     private boolean dirty;
     private volatile boolean running;
     private volatile Throwable failure;
@@ -92,6 +109,7 @@ public final class GameServer implements AutoCloseable {
         this.store = store;
         this.data = store.loadOrCreate(newSeed);
         this.random = new Random(newSeed);
+        seedWheat();
         // A new world is written straight away, so a bad disk shows up at start.
         store.save(data);
     }
@@ -152,10 +170,17 @@ public final class GameServer implements AutoCloseable {
                 mine(session);
             }
         }
+        if (naturalSpawns && tick % SPAWN_EVERY == 0) {
+            populate();
+        }
+        moveMobs();
         for (Session session : sessions) {
             if (session.sim != null) {
                 live(session);
             }
+        }
+        if (tick % MOBS_SENT_EVERY == 0) {
+            sendMobs();
         }
         if (tick % WHEAT_EVERY == 0) {
             regrow();
@@ -243,6 +268,7 @@ public final class GameServer implements AutoCloseable {
                 }
             }
             case ClientMessage.QuickMove q -> quickMove(session, q.from(), q.slot());
+            case ClientMessage.Attack attack -> attack(session, attack.mobId());
             case ClientMessage.Consume use -> {
                 if (tick - session.usedAt >= USE_COOLDOWN
                         && Survival.consume(player, session.selected, random.nextFloat())) {
@@ -339,6 +365,112 @@ public final class GameServer implements AutoCloseable {
         }
     }
 
+    /** Tests turn this off to have only the creatures they place. */
+    public void setNaturalSpawns(boolean on) {
+        naturalSpawns = on;
+    }
+
+    /** Places a creature; for tests and the smoke run, before the server thread starts. */
+    public Mob spawnMob(MobType type, float x, float y, int z) {
+        if (thread != null) {
+            throw new IllegalStateException("only before the server starts");
+        }
+        return add(type, x, y, z);
+    }
+
+    private Mob add(MobType type, float x, float y, int z) {
+        Mob mob = new Mob(nextMob++, type, x, y, z);
+        mobs.add(mob);
+        return mob;
+    }
+
+    private void moveMobs() {
+        List<Player> players = players();
+        if (players.isEmpty()) {
+            return; // nobody to see or chase: time stands still for creatures
+        }
+        mobs.removeIf(mob -> players.stream().noneMatch(p -> near(mob, p, FORGET)));
+        for (Mob mob : mobs) {
+            Player bitten = mob.tick(data.world(), players, random);
+            if (bitten == null) {
+                continue;
+            }
+            for (Session session : sessions) {
+                if (session.sim != null && session.sim.player == bitten && tick - session.bittenAt >= GRACE) {
+                    session.bittenAt = tick;
+                    bitten.health = Math.max(0, bitten.health - mob.type.damage);
+                }
+            }
+        }
+    }
+
+    private static boolean near(Mob mob, Player player, float range) {
+        return mob.z == player.z() && Math.hypot(mob.x() - player.x(), mob.y() - player.y()) <= range;
+    }
+
+    /** Tries to add one creature out of sight of each player who has few around. */
+    private void populate() {
+        World world = data.world();
+        List<Player> players = players();
+        for (Player player : players) {
+            long around = mobs.stream().filter(m -> near(m, player, NEARBY)).count();
+            if (around >= (player.z() == 0 ? SURFACE_MOBS : CAVE_MOBS)) {
+                continue;
+            }
+            for (int attempt = 0; attempt < 20; attempt++) {
+                double angle = random.nextDouble() * Math.PI * 2;
+                double distance = 11 + random.nextDouble() * 8;
+                int x = (int) Math.floor(player.x() + Math.cos(angle) * distance);
+                int y = (int) Math.floor(player.y() + Math.sin(angle) * distance);
+                Tile floor = world.get(x, y, player.z());
+                MobType type = player.z() == 0 ? MobType.BOAR
+                        : player.z() >= 3 && random.nextBoolean() ? MobType.SKELETON : MobType.SLIME;
+                boolean unseen = players.stream().noneMatch(p -> p.z() == player.z()
+                        && Math.hypot(p.x() - x, p.y() - y) < 10);
+                if ((floor == Tile.GRASS || floor == Tile.DIRT) && unseen
+                        && !com.officialgl.neorpg.core.Collision.blocked(world, x + 0.5f, y + 0.5f, player.z(), type.size)) {
+                    add(type, x + 0.5f, y + 0.5f, player.z());
+                    break;
+                }
+            }
+        }
+    }
+
+    private void attack(Session session, int id) {
+        if (tick - session.struckAt < STRIKE_COOLDOWN) {
+            return;
+        }
+        Player player = session.sim.player;
+        for (Mob mob : mobs) {
+            if (mob.id != id || !mob.canBeStruckBy(data.world(), player)) {
+                continue;
+            }
+            session.struckAt = tick;
+            if (mob.strike(Mob.damageOf(session.tool()), player)) {
+                mobs.remove(mob);
+                if (Actions.give(player.inventory, mob.type.drops)) {
+                    contentsChanged(session);
+                } else {
+                    session.connection.send(new ServerMessage.Notice("Inventory full: the drops were lost."));
+                }
+            }
+            return;
+        }
+    }
+
+    private void sendMobs() {
+        for (Session session : sessions) {
+            if (session.sim == null) {
+                continue;
+            }
+            Player player = session.sim.player;
+            session.connection.send(new ServerMessage.Mobs(mobs.stream()
+                    .filter(m -> near(m, player, NEARBY))
+                    .map(m -> new ServerMessage.MobState(m.id, m.type.id, m.x(), m.y(), m.health(), m.hurt()))
+                    .toList()));
+        }
+    }
+
     /** Hunger, thirst and dying. */
     private void live(Session session) {
         Player player = session.sim.player;
@@ -346,6 +478,8 @@ public final class GameServer implements AutoCloseable {
         if (player.health <= 0) {
             Player at = spawn(data.world());
             player.respawn(at.x(), at.y(), at.z());
+            // Whatever was waiting at the spawn point leaves.
+            mobs.removeIf(m -> m.type.hostile() && near(m, player, 8));
             session.job = null;
             if (session.chest != null) {
                 closeChest(session);
@@ -362,8 +496,18 @@ public final class GameServer implements AutoCloseable {
         }
     }
 
-    /** Wild wheat comes back, and appears in worlds saved before it existed. */
-    private void regrow() {
+    /** Worlds saved before wheat existed get their fields at once, so bread is possible. */
+    private void seedWheat() {
+        World world = data.world();
+        if (world.width < 32 || wheat() > 0) {
+            return;
+        }
+        for (int attempt = 0; attempt < 200 && wheat() < WHEAT_ENOUGH; attempt++) {
+            World.sowWheat(world, random);
+        }
+    }
+
+    private int wheat() {
         World world = data.world();
         int count = 0;
         for (int y = 0; y < world.height; y++) {
@@ -371,7 +515,13 @@ public final class GameServer implements AutoCloseable {
                 count += world.get(x, y, 0) == Tile.WHEAT ? 1 : 0;
             }
         }
-        if (count >= WHEAT_ENOUGH) {
+        return count;
+    }
+
+    /** Wild wheat comes back over time. */
+    private void regrow() {
+        World world = data.world();
+        if (wheat() >= WHEAT_ENOUGH) {
             return;
         }
         Tile[] before = surface();
