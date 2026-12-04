@@ -20,6 +20,7 @@ import com.officialgl.neorpg.core.ClientView;
 import com.officialgl.neorpg.core.Inventory;
 import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.Player;
+import com.officialgl.neorpg.core.Pos;
 import com.officialgl.neorpg.core.Rules;
 import com.officialgl.neorpg.core.Tile;
 import com.officialgl.neorpg.core.Tool;
@@ -58,6 +59,13 @@ final class NeoRpgGame extends ApplicationAdapter {
     private int sentDirX;
     private int sentDirY;
     private long lastEdit = -1;
+    /** What is being mined, for the crack overlay; the server keeps the real timer. */
+    private Pos mining;
+    private float miningTime;
+    private float resendTime;
+    private boolean serverMining;
+    private float digTime;
+    private int digFrom = -1;
     private int sentSlot = -1;
     /** Why the thing under the mouse cannot be mined right now. */
     private String hint = "";
@@ -172,11 +180,13 @@ final class NeoRpgGame extends ApplicationAdapter {
         }
         layerHintTime = Math.max(0, layerHintTime - delta);
         boolean free = panel == Hud.Panel.NONE;
-        if (free && (Gdx.input.isKeyJustPressed(Keys.SHIFT_LEFT) || Gdx.input.isKeyJustPressed(Keys.SHIFT_RIGHT))) {
-            changeLayer(player, 1);
-        }
-        if (free && Gdx.input.isKeyJustPressed(Keys.SPACE)) {
-            changeLayer(player, -1);
+        resendTime += delta;
+        boolean down = Gdx.input.isKeyPressed(Keys.SHIFT_LEFT) || Gdx.input.isKeyPressed(Keys.SHIFT_RIGHT);
+        boolean up = Gdx.input.isKeyPressed(Keys.SPACE);
+        boolean pressed = Gdx.input.isKeyJustPressed(Keys.SHIFT_LEFT)
+                || Gdx.input.isKeyJustPressed(Keys.SHIFT_RIGHT) || Gdx.input.isKeyJustPressed(Keys.SPACE);
+        if (script == null) {
+            layerKeys(player, free && (down || up) ? (down ? 1 : -1) : 0, pressed, delta);
         }
         // Face the way we last moved; sideways wins on diagonals.
         if (dirX != 0 || dirY != 0) {
@@ -190,7 +200,8 @@ final class NeoRpgGame extends ApplicationAdapter {
         if (swing >= 1) {
             swing = 0;
         }
-        if (free && swing == 0 && (Gdx.input.isButtonPressed(Buttons.LEFT) || Gdx.input.isButtonPressed(Buttons.RIGHT))) {
+        if (free && swing == 0 && (digFrom >= 0 || Gdx.input.isButtonPressed(Buttons.LEFT)
+                || Gdx.input.isButtonPressed(Buttons.RIGHT))) {
             swing = 0.001f;
         }
 
@@ -224,17 +235,6 @@ final class NeoRpgGame extends ApplicationAdapter {
         batch.end();
     }
 
-    private void changeLayer(Player player, int dz) {
-        Tool tool = miningTool();
-        Tile target = Rules.layerTarget(view.world(), player, dz);
-        if (target != null && !Rules.canChangeLayer(view.world(), player, dz, tool)) {
-            layerHint = (dz > 0 ? "Below: " : "Above: ") + need(target);
-            layerHintTime = 2.5f;
-            return;
-        }
-        view.send(new ClientMessage.ChangeLayer(dz));
-    }
-
     private static String need(Tile tile) {
         Tool tool = tile.minedWith();
         return tool == null ? "the sword cannot mine" : tile.shortName() + " needs the " + tool.shortName();
@@ -245,6 +245,7 @@ final class NeoRpgGame extends ApplicationAdapter {
         if (panel != Hud.Panel.NONE) {
             hint = "";
             lastEdit = -1;
+            stopMining();
             return;
         }
         worldView.unproject(mouse.set(Gdx.input.getX(), Gdx.input.getY()));
@@ -277,21 +278,99 @@ final class NeoRpgGame extends ApplicationAdapter {
             } else {
                 panel = Hud.Panel.INVENTORY;
             }
+            stopMining();
             return;
         }
+        mineAt(new Pos(tx, ty, z), breaking && canBreak && digFrom < 0, target);
+
         boolean placing = held != null && held.places != null && !target.isStation()
                 && Gdx.input.isButtonPressed(Buttons.RIGHT);
-        if (!breaking && !placing) {
+        if (!placing) {
             lastEdit = -1;
             return;
         }
-        // While a button is held, send once per tile.
-        long key = ((long) tx << 32) | ((ty & 0x7fffffffL) << 1) | (placing ? 1 : 0);
-        if (key == lastEdit) {
+        // While the button is held, place once per tile.
+        long key = ((long) tx << 32) | (ty & 0xffffffffL);
+        if (key != lastEdit) {
+            lastEdit = key;
+            view.send(new ClientMessage.PlaceTile(tx, ty, z));
+        }
+    }
+
+    /** Sends mining requests while the button is held and keeps the crack overlay in step. */
+    private void mineAt(Pos pos, boolean active, Tile target) {
+        if (!active) {
+            stopMining();
             return;
         }
-        lastEdit = key;
-        view.send(placing ? new ClientMessage.PlaceTile(tx, ty, z) : new ClientMessage.BreakTile(tx, ty, z));
+        if (!pos.equals(mining)) {
+            mining = pos;
+            miningTime = 0;
+            resendTime = 1;
+        }
+        miningTime += Gdx.graphics.getDeltaTime();
+        // Repeats are harmless, and pick the work up again if the server dropped it.
+        if (resendTime > 0.2f) {
+            resendTime = 0;
+            serverMining = true;
+            view.send(new ClientMessage.StartMining(pos.x(), pos.y(), pos.z()));
+        }
+        crack(pos.x(), pos.y(), miningTime / target.hardness());
+    }
+
+    private void crack(int x, int y, float progress) {
+        batch.setColor(Color.WHITE);
+        batch.draw(art.cracks[Math.min(art.cracks.length - 1, (int) (progress * art.cracks.length))], x, y, 1, 1);
+    }
+
+    private void stopMining() {
+        if (mining != null) {
+            mining = null;
+            if (serverMining && digFrom < 0) {
+                serverMining = false;
+                view.send(new ClientMessage.StopMining());
+            }
+        }
+    }
+
+    /** Shift and Space: a tap enters open space, holding digs through rock. */
+    private void layerKeys(Player player, int dz, boolean pressed, float delta) {
+        if (digFrom >= 0 && (dz == 0 || player.z() != digFrom)) {
+            view.send(new ClientMessage.StopMining());
+            digFrom = -1;
+        }
+        if (dz == 0) {
+            return;
+        }
+        Tile target = Rules.layerTarget(view.world(), player, dz);
+        if (target == null) {
+            return;
+        }
+        if (!Rules.canChangeLayer(view.world(), player, dz, miningTool())) {
+            if (pressed) {
+                layerHint = (dz > 0 ? "Below: " : "Above: ") + need(target);
+                layerHintTime = 2.5f;
+            }
+        } else if (target.walkable) {
+            if (pressed) {
+                view.send(new ClientMessage.ChangeLayer(dz, player.z()));
+            }
+        } else if (pressed || digFrom == player.z()) {
+            // One press digs one layer: after arriving, the key has to be pressed again.
+            if (digFrom < 0) {
+                digFrom = player.z();
+                digTime = 0;
+                resendTime = 1;
+            }
+            digTime += delta;
+            if (resendTime > 0.2f) {
+                resendTime = 0;
+                view.send(new ClientMessage.ChangeLayer(dz, digFrom));
+            }
+            layerHint = "digging " + target.shortName().replace('_', ' ') + "  "
+                    + Math.min(99, (int) (digTime / target.hardness() * 100)) + "%";
+            layerHintTime = 0.15f;
+        }
     }
 
     private Item heldItem() {
@@ -392,6 +471,8 @@ final class NeoRpgGame extends ApplicationAdapter {
         private int wallY;
         private final int wanted;
         private final String panel = System.getenv("NEORPG_PANEL");
+        private boolean digging;
+        private boolean digStarted;
 
         SmokeScript(NeoRpgGame game) {
             this.game = game;
@@ -409,6 +490,10 @@ final class NeoRpgGame extends ApplicationAdapter {
 
         void update(float delta, Player player) {
             elapsed += delta;
+            if (digging) {
+                game.layerKeys(player, player.z() == 0 ? 1 : 0, !digStarted, delta);
+                digStarted = true;
+            }
             if (step == 0 && elapsed > 0.3f) {
                 int platform = GLFW.glfwGetPlatform();
                 System.out.println("[smoke] GLFW platform: " + (platform == GLFW.GLFW_PLATFORM_WAYLAND
@@ -430,7 +515,7 @@ final class NeoRpgGame extends ApplicationAdapter {
                 String shot = System.getenv("NEORPG_SHOT");
                 saveScreenshot(shot == null ? null : shot.replace(".png", "-surface.png"));
                 if (panel == null) {
-                    game.changeLayer(player, 1); // the same path as pressing Shift
+                    digging = true; // the same path as holding Shift
                 } else if (panel.equals("chest")) {
                     game.openChest(wallX + 4, wallY + 1, 0);
                     game.view.send(new ClientMessage.QuickMove(ClientMessage.INVENTORY, 7));
@@ -440,7 +525,7 @@ final class NeoRpgGame extends ApplicationAdapter {
                     Gdx.input.setCursorPosition(Gdx.graphics.getWidth() / 2 - 150, 140);
                 }
                 step = 2;
-            } else if (step == 2 && elapsed > 3f) {
+            } else if (step == 2 && elapsed > 4.5f) {
                 print("end", player);
                 System.out.println("[smoke] inventory: " + game.view.inventory().ids().stream()
                         .filter(id -> !id.isEmpty()).count() + " stacks, planks "

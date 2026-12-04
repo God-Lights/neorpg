@@ -434,6 +434,21 @@ def tool_preview(path):
     sheet.save(path)
 
 
+def build_effects():
+    """Cracks that spread over a block while it is mined: a strip of five frames."""
+    (OUT / "effects").mkdir(parents=True, exist_ok=True)
+    lines = [((8, 8), (6, 5), (5, 2)), ((8, 8), (11, 10), (14, 11)), ((8, 8), (5, 11), (2, 12)),
+             ((8, 8), (11, 5), (13, 2)), ((8, 8), (9, 12), (8, 15)), ((5, 11), (6, 15)),
+             ((6, 5), (2, 6), (0, 4)), ((11, 10), (12, 14)), ((11, 5), (15, 7))]
+    strip = Image.new("RGBA", (16 * 5, 16))
+    for frame in range(5):
+        d = ImageDraw.Draw(strip)
+        for line in lines[:(frame + 1) * 9 // 5 + 0]:
+            shifted = [(x + frame * 16, y) for x, y in line]
+            d.line(shifted, fill=(10, 8, 12, 215), width=1)
+    strip.resize((TILE * 5, TILE), Image.NEAREST).save(OUT / "effects/crack.png")
+
+
 def tile_preview(path):
     names = sorted(p.stem for p in (OUT / "tiles").glob("*.png"))
     objects = sorted(p.stem for p in (OUT / "objects").glob("*.png"))
@@ -482,6 +497,7 @@ if __name__ == "__main__":
     build_skins()
     build_tiles()
     build_tools()
+    build_effects()
     if len(sys.argv) > 1:
         contact_sheet(sys.argv[1] + "/skins.png")
         tile_preview(sys.argv[1] + "/tiles.png")

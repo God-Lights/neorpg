@@ -17,15 +17,23 @@ public sealed interface ClientMessage {
     record SelectSlot(int slot) implements ClientMessage {
     }
 
-    record BreakTile(int x, int y, int z) implements ClientMessage {
+    /** Keep mining this tile. Repeating it does not restart the timer. */
+    record StartMining(int x, int y, int z) implements ClientMessage {
+    }
+
+    /** The mouse button or dig key was let go. */
+    record StopMining() implements ClientMessage {
     }
 
     /** Places the block in the selected slot. */
     record PlaceTile(int x, int y, int z) implements ClientMessage {
     }
 
-    /** +1 digs down, -1 climbs up. */
-    record ChangeLayer(int dz) implements ClientMessage {
+    /**
+     * +1 goes down, -1 climbs up. Open space is entered at once; solid rock has to be dug for as
+     * long as mining it takes. fromZ guards against a late repeat acting on the next layer.
+     */
+    record ChangeLayer(int dz, int fromZ) implements ClientMessage {
     }
 
     record MoveStack(int from, int fromSlot, int to, int toSlot) implements ClientMessage {

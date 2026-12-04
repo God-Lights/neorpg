@@ -49,6 +49,24 @@ public enum Tile {
         };
     }
 
+    /** Seconds of holding the right tool to break this. Behaviour packs will override it. */
+    public float hardness() {
+        return switch (this) {
+            case MUSHROOM -> 0.3f;
+            case GRASS, DIRT, WATER -> 0.5f;
+            case PLANKS, LADDER -> 0.8f;
+            case COBBLE, WALL, STONE_BRICK, RUNE, STONE -> 1.2f;
+            case TREE, WORKBENCH, CHEST -> 1.5f;
+            case METAL, GEAR_BLOCK, COAL_ORE, COPPER_ORE -> 1.8f;
+            case IRON_ORE -> 2.2f;
+            case MANA_CRYSTAL -> 3.0f;
+        };
+    }
+
+    public int hardnessTicks() {
+        return Math.round(hardness() / Simulation.TICK);
+    }
+
     /** Furniture that cannot be dug through from another layer. */
     public boolean isStation() {
         return this == WORKBENCH || this == CHEST;

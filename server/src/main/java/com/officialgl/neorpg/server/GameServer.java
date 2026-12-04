@@ -40,6 +40,7 @@ public final class GameServer implements AutoCloseable {
         int dirY;
         int selected;
         Pos chest;
+        Job job;
 
         Tool tool() {
             Item.Stack held = sim.player.inventory.get(selected);
@@ -48,6 +49,22 @@ public final class GameServer implements AutoCloseable {
 
         Session(Connection<ClientMessage, ServerMessage> connection) {
             this.connection = connection;
+        }
+    }
+
+    /** Something being mined: a tile (dz 0) or the way into the next layer. */
+    private static final class Job {
+        final Pos pos;
+        final int dz;
+        final Tile tile;
+        final int slot;
+        int done;
+
+        Job(Pos pos, int dz, Tile tile, int slot) {
+            this.pos = pos;
+            this.dz = dz;
+            this.tile = tile;
+            this.slot = slot;
         }
     }
 
@@ -120,6 +137,11 @@ public final class GameServer implements AutoCloseable {
                 dirty |= x != session.sim.player.x() || y != session.sim.player.y();
             }
         }
+        for (Session session : sessions) {
+            if (session.sim != null && session.job != null) {
+                mine(session);
+            }
+        }
         // Walking away from a chest closes it.
         for (Session session : sessions) {
             if (session.sim != null && session.chest != null && openChest(session) == null) {
@@ -172,23 +194,28 @@ public final class GameServer implements AutoCloseable {
                     session.selected = s.slot();
                 }
             }
-            case ClientMessage.BreakTile b -> {
-                Pos pos = new Pos(b.x(), b.y(), b.z());
-                Inventory contents = data.chests().get(pos);
-                // A chest has to be emptied before it can be broken.
-                if (contents == null || contents.isEmpty()) {
-                    publish(session, Actions.breakTile(world, player, players(), b.x(), b.y(), b.z(),
-                            session.tool()));
-                }
-            }
+            case ClientMessage.StartMining m -> start(session,
+                    new Job(new Pos(m.x(), m.y(), m.z()), 0, world.get(m.x(), m.y(), m.z()), session.selected));
+            case ClientMessage.StopMining stop -> session.job = null;
             case ClientMessage.PlaceTile p -> {
                 if (world.contains(p.x(), p.y(), p.z())) {
                     publish(session, Actions.placeTile(world, player, players(), p.x(), p.y(), p.z(),
                             session.selected));
                 }
             }
-            case ClientMessage.ChangeLayer c ->
+            case ClientMessage.ChangeLayer c -> {
+                Tile target = Rules.layerTarget(world, player, c.dz());
+                if (target == null || c.fromZ() != player.z()) {
+                    return;
+                }
+                if (target.walkable) {
+                    session.job = null;
                     publish(session, Actions.changeLayer(world, player, c.dz(), session.tool()));
+                } else {
+                    Pos pos = new Pos((int) Math.floor(player.x()), (int) Math.floor(player.y()), player.z());
+                    start(session, new Job(pos, c.dz(), target, session.selected));
+                }
+            }
             case ClientMessage.MoveStack m -> {
                 Inventory from = container(session, m.from());
                 Inventory to = container(session, m.to());
@@ -220,6 +247,51 @@ public final class GameServer implements AutoCloseable {
             case ClientMessage.Join join -> {
             }
         }
+    }
+
+    private void start(Session session, Job job) {
+        Job current = session.job;
+        if (current != null && current.pos.equals(job.pos) && current.dz == job.dz
+                && current.slot == job.slot) {
+            return; // the same work, repeated while the button is held
+        }
+        session.job = stillPossible(session, job) ? job : null;
+    }
+
+    private boolean stillPossible(Session session, Job job) {
+        World world = data.world();
+        Player player = session.sim.player;
+        Pos pos = job.pos;
+        if (job.slot != session.selected) {
+            return false;
+        }
+        if (job.dz != 0) {
+            return player.z() == pos.z() && (int) Math.floor(player.x()) == pos.x()
+                    && (int) Math.floor(player.y()) == pos.y()
+                    && Rules.layerTarget(world, player, job.dz) == job.tile
+                    && Rules.canChangeLayer(world, player, job.dz, session.tool());
+        }
+        Inventory contents = data.chests().get(pos);
+        // A chest has to be emptied before it can be broken.
+        return world.get(pos.x(), pos.y(), pos.z()) == job.tile && (contents == null || contents.isEmpty())
+                && Rules.canBreak(world, player, players(), pos.x(), pos.y(), pos.z(), session.tool());
+    }
+
+    private void mine(Session session) {
+        Job job = session.job;
+        if (!stillPossible(session, job)) {
+            session.job = null;
+            return;
+        }
+        if (++job.done < job.tile.hardnessTicks()) {
+            return;
+        }
+        session.job = null;
+        Player player = session.sim.player;
+        publish(session, job.dz != 0
+                ? Actions.changeLayer(data.world(), player, job.dz, session.tool())
+                : Actions.breakTile(data.world(), player, players(), job.pos.x(), job.pos.y(), job.pos.z(),
+                        session.tool()));
     }
 
     private void join(Session session, String id) {

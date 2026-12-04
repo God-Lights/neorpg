@@ -38,6 +38,7 @@ public final class SelfTest {
         try {
             serverAndSave(home);
             corruptSave(home);
+            miningTime(home);
             oldSave(home);
             buriedOre(home);
             threadedServer(home);
@@ -47,6 +48,84 @@ public final class SelfTest {
             }
         }
         System.out.println("SelfTest: " + passed + " checks passed");
+    }
+
+    /** Holds the mouse on a tile for as long as the hardest block needs. */
+    private static void mine(GameServer server, ClientView view, int x, int y, int z) {
+        view.send(new ClientMessage.StartMining(x, y, z));
+        for (int i = 0; i <= Tile.MANA_CRYSTAL.hardnessTicks(); i++) {
+            server.tick();
+        }
+        view.receive();
+    }
+
+    private static void ticks(GameServer server, ClientView view, int n) {
+        for (int i = 0; i < n; i++) {
+            server.tick();
+        }
+        view.receive();
+    }
+
+    private static void miningTime(Path home) throws IOException {
+        GameServer server = new GameServer(WorldStore.open(home, "timing"), 7);
+        server.give("local", Item.WALL, 3); // slot 4
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.SelectSlot(4));
+        view.send(new ClientMessage.PlaceTile(46, 46, 0));
+        view.send(new ClientMessage.SelectSlot(0));
+        ticks(server, view, 1);
+        int need = Tile.WALL.hardnessTicks();
+        view.send(new ClientMessage.StartMining(46, 46, 0));
+        ticks(server, view, need - 1);
+        check(view.world().get(46, 46, 0) == Tile.WALL, "not broken early");
+        view.send(new ClientMessage.StartMining(46, 46, 0));
+        ticks(server, view, 1);
+        check(view.world().get(46, 46, 0) == Tile.DIRT, "broken on time, repeats do not restart");
+        view.send(new ClientMessage.SelectSlot(4));
+        view.send(new ClientMessage.PlaceTile(46, 46, 0));
+        view.send(new ClientMessage.SelectSlot(0));
+        for (ClientMessage cancel : new ClientMessage[] {new ClientMessage.StopMining(), new ClientMessage.SelectSlot(1)}) {
+            view.send(new ClientMessage.SelectSlot(0));
+            view.send(new ClientMessage.StartMining(46, 46, 0));
+            ticks(server, view, need - 5);
+            view.send(cancel);
+            ticks(server, view, need);
+            check(view.world().get(46, 46, 0) == Tile.WALL, "cancelled by " + cancel);
+        }
+        view.send(new ClientMessage.SelectSlot(0));
+        view.send(new ClientMessage.StartMining(46, 46, 0));
+        view.send(new ClientMessage.InputDir(1, 0));
+        ticks(server, view, need + 100);
+        check(view.world().get(46, 46, 0) == Tile.WALL, "walking out of reach cancels");
+        server.close();
+
+        World rock = new World(16, 16, 2);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                rock.set(x, y, 1, Tile.STONE);
+            }
+        }
+        Player miner = new Player(5.5f, 5.5f, 0);
+        miner.inventory.addStarterKit();
+        try (WorldStore store = WorldStore.open(home, "dig")) {
+            store.save(new WorldStore.Data(1, rock, new java.util.LinkedHashMap<>(java.util.Map.of("local", miner))));
+        }
+        GameServer deep = new GameServer(WorldStore.open(home, "dig"), 1);
+        ClientView digger = new ClientView(deep.connect());
+        digger.send(new ClientMessage.Join("local"));
+        digger.send(new ClientMessage.ChangeLayer(1, 0));
+        ticks(deep, digger, Tile.STONE.hardnessTicks() - 1);
+        check(digger.interpolated(1).z() == 0, "digging down takes time");
+        ticks(deep, digger, 1);
+        check(digger.interpolated(1).z() == 1, "dug down");
+        digger.send(new ClientMessage.ChangeLayer(-1, 0));
+        ticks(deep, digger, 2);
+        check(digger.interpolated(1).z() == 1, "a stale repeat is ignored");
+        digger.send(new ClientMessage.ChangeLayer(-1, 1));
+        ticks(deep, digger, 2);
+        check(digger.interpolated(1).z() == 0, "ladders are instant");
+        deep.close();
     }
 
     private static void check(boolean ok, String what) {
@@ -285,14 +364,10 @@ public final class SelfTest {
         view.send(new ClientMessage.SelectSlot(4));
         view.send(new ClientMessage.PlaceTile(46, 46, 0));
         view.send(new ClientMessage.SelectSlot(2));
-        view.send(new ClientMessage.BreakTile(46, 46, 0));
-        server.tick();
-        view.receive();
+        mine(server, view, 46, 46, 0);
         check(view.world().get(46, 46, 0) == Tile.WALL, "server rejects the wrong tool");
         view.send(new ClientMessage.SelectSlot(0));
-        view.send(new ClientMessage.BreakTile(46, 46, 0));
-        server.tick();
-        view.receive();
+        mine(server, view, 46, 46, 0);
         check(view.world().get(46, 46, 0) == Tile.DIRT && view.inventory().count(Item.WALL) == 2,
                 "server accepts the right tool and returns the block");
         view.send(new ClientMessage.PlaceTile(46, 47, 0));
@@ -310,9 +385,7 @@ public final class SelfTest {
         check(view.chest() != null && view.chest().count(Item.STONE) == 10
                 && view.inventory().count(Item.STONE) == 0, "stored in the chest");
         view.send(new ClientMessage.SelectSlot(2));
-        view.send(new ClientMessage.BreakTile(47, 46, 0));
-        server.tick();
-        view.receive();
+        mine(server, view, 47, 46, 0);
         check(view.world().get(47, 46, 0) == Tile.CHEST, "a full chest cannot be broken");
         view.send(new ClientMessage.CloseChest());
         view.send(new ClientMessage.QuickMove(ClientMessage.CHEST, 0));
@@ -330,9 +403,8 @@ public final class SelfTest {
         check(x > 49f && x < 51.2f, "speed is set by the server, x=" + x);
         view.send(new ClientMessage.InputDir(0, 0));
         view.send(new ClientMessage.SelectSlot(0));
-        view.send(new ClientMessage.ChangeLayer(1));
-        server.tick();
-        view.receive();
+        view.send(new ClientMessage.ChangeLayer(1, 0));
+        ticks(server, view, Tile.MANA_CRYSTAL.hardnessTicks() + 1);
         check(view.chest() == null, "leaving the layer closes the chest");
         check(view.interpolated(0).z() == 1, "client sees new layer");
         view.send(new ClientMessage.Leave());
@@ -404,18 +476,12 @@ public final class SelfTest {
             check(!Rules.canBreak(view.world(), seen, List.of(seen), x, 5, 1, Tool.PICKAXE),
                     "buried ore and buried stone look and act alike");
         }
-        view.send(new ClientMessage.BreakTile(7, 5, 1));
-        server.tick();
-        view.receive();
+        mine(server, view, 7, 5, 1);
         check(view.world().get(7, 5, 1) == Tile.STONE, "buried ore cannot be mined");
-        view.send(new ClientMessage.BreakTile(6, 5, 1));
-        server.tick();
-        view.receive();
+        mine(server, view, 6, 5, 1);
         check(view.world().get(6, 5, 1) == Tile.DIRT && view.world().get(7, 5, 1) == Tile.IRON_ORE,
                 "mining the stone uncovers the ore");
-        view.send(new ClientMessage.BreakTile(7, 5, 1));
-        server.tick();
-        view.receive();
+        mine(server, view, 7, 5, 1);
         check(view.world().get(7, 5, 1) == Tile.DIRT, "uncovered ore can be mined");
         server.close();
 

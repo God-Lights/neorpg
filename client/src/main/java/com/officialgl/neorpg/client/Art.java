@@ -45,6 +45,7 @@ final class Art implements Disposable {
     final List<ToolArt> tools = new ArrayList<>();
     private final TextureRegion wood;
     final TextureRegion white;
+    final TextureRegion[] cracks;
 
     Art() {
         FileHandle pack = Gdx.files.local("packs/core");
@@ -72,6 +73,7 @@ final class Art implements Disposable {
                     toolView(textures, grips, name, "side")));
         }
         wood = load(textures.child("items/wood.png"));
+        cracks = load(textures.child("effects/crack.png")).split(TILE, TILE)[0];
         Pixmap dot = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
         dot.setColor(Color.WHITE);
         dot.fill();
