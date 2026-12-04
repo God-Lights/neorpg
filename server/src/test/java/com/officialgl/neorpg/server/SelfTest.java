@@ -48,6 +48,7 @@ public final class SelfTest {
             thirstAndDeath(home);
             creatures(home);
             ground(home);
+            shaking(home);
             thirdSave(home);
             oldWorldGetsWheat(home);
             oldSave(home);
@@ -477,6 +478,48 @@ public final class SelfTest {
         check(some.inventory().count(Item.WOOD) == Item.MAX_STACK && some.groundItems().get(0).count() == 7,
                 "partial pickup keeps the rest");
         part.close();
+    }
+
+    private static void shaking(Path home) throws IOException {
+        World orchard = new World(32, 8, 1);
+        int trees = 0;
+        for (int x = 4; x < 9; x++) {
+            orchard.set(x, 5, 0, Tile.TREE);
+            trees++;
+        }
+        orchard.set(25, 5, 0, Tile.TREE);
+        Player p = new Player(6.5f, 3.5f, 0);
+        try (WorldStore store = WorldStore.open(home, "orchard")) {
+            store.save(new WorldStore.Data(1, orchard, new java.util.LinkedHashMap<>(java.util.Map.of("local", p))));
+        }
+        GameServer server = new GameServer(WorldStore.open(home, "orchard"), 3);
+        server.setNaturalSpawns(false);
+        ClientView view = new ClientView(server.connect());
+        view.send(new ClientMessage.Join("local"));
+        view.send(new ClientMessage.ShakeTree(25, 5, 0));
+        ticks(server, view, 40);
+        check(view.groundItems().isEmpty() && view.inventory().isEmpty(), "too far to shake");
+        for (int x = 4; x < 9; x++) {
+            view.send(new ClientMessage.ShakeTree(x, 5, 0));
+            ticks(server, view, 40);
+        }
+        int first = total(view, Item.LEAVES);
+        check(first >= 1 && first <= trees * 2, "leaves come down: " + first);
+        check(view.world().get(6, 5, 0) == Tile.TREE, "the tree stays");
+        for (int round = 0; round < 4; round++) {
+            for (int x = 4; x < 9; x++) {
+                view.send(new ClientMessage.ShakeTree(x, 5, 0));
+                ticks(server, view, 40);
+            }
+        }
+        check(total(view, Item.LEAVES) == first, "resting trees give nothing more");
+        server.close();
+    }
+
+    /** What the player holds plus what lies around. */
+    private static int total(ClientView view, Item item) {
+        return view.inventory().count(item) + view.groundItems().stream()
+                .filter(lying -> lying.itemId().equals(item.id)).mapToInt(lying -> lying.count()).sum();
     }
 
     private static void thirdSave(Path home) throws IOException {

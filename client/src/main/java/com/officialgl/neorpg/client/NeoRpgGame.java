@@ -247,6 +247,7 @@ final class NeoRpgGame extends ApplicationAdapter {
                 heldItem());
         mobs = view.mobs(Gdx.graphics.getDeltaTime());
         clock += Gdx.graphics.getDeltaTime();
+        renderer.advance(Gdx.graphics.getDeltaTime());
         renderer.draw(batch, view.world(), player, pose, mobs, view.groundItems(), clock,
                 worldView.getWorldWidth() / 2, worldView.getWorldHeight() / 2);
         editAtMouse(player);
@@ -301,6 +302,8 @@ final class NeoRpgGame extends ApplicationAdapter {
             if (breaking && held == Item.BOTTLE && Gdx.input.isButtonJustPressed(Buttons.LEFT)) {
                 view.send(new ClientMessage.FillBottle(tx, ty, z));
             }
+        } else if (inReach && target == Tile.TREE && !breaking) {
+            hint = "right click: shake    hold left with the axe: fell";
         } else if (breaking && inReach && !canBreak && target != Tile.DIRT) {
             if (!Rules.suits(target, tool)) {
                 hint = need(target);
@@ -318,6 +321,12 @@ final class NeoRpgGame extends ApplicationAdapter {
                     panel = Hud.Panel.INVENTORY;
                     hud.showStation(target);
                 }
+                stopMining();
+                return;
+            }
+            if (inReach && target == Tile.TREE) {
+                view.send(new ClientMessage.ShakeTree(tx, ty, z));
+                renderer.shake(tx, ty);
                 stopMining();
                 return;
             }
@@ -592,7 +601,11 @@ final class NeoRpgGame extends ApplicationAdapter {
                 print("after walking", player);
                 String shot = System.getenv("NEORPG_SHOT");
                 saveScreenshot(shot == null ? null : shot.replace(".png", "-surface.png"));
-                if ("drop".equals(panel)) {
+                if ("shake".equals(panel)) {
+                    // The launcher planted this tree.
+                    game.view.send(new ClientMessage.ShakeTree(52, 50, 0));
+                    game.renderer.shake(52, 50);
+                } else if ("drop".equals(panel)) {
                     game.view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, 8, true, 1, 0));
                 } else if ("mine".equals(panel)) {
                     int x = (int) Math.floor(player.x()) - 1;

@@ -47,6 +47,9 @@ public final class DesktopLauncher {
                     server.give("local", Item.IRON_ORE, 4);
                     server.give("local", Item.STONE, 30);
                     server.setNaturalSpawns(false);
+                    if ("shake".equals(System.getenv("NEORPG_PANEL"))) {
+                        server.plant(52, 50);
+                    }
                     if (System.getenv("NEORPG_MOBS") != null) {
                         server.spawnMob(MobType.BOAR, 47.5f, 49.5f, 0);
                         server.spawnMob(MobType.SLIME, 55.5f, 49.5f, 0);

@@ -24,6 +24,7 @@ import com.officialgl.neorpg.core.net.ServerMessage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Map;
@@ -52,6 +53,11 @@ public final class GameServer implements AutoCloseable {
     private static final int ITEMS_SENT_EVERY = 6;
     private static final int MOST_ON_GROUND = 600;
     private static final float MERGE_RANGE = 0.6f;
+    private static final int SHAKE_COOLDOWN = 30;
+    /** A shaken tree needs this long before anything more comes down. */
+    private static final int TREE_RESTS = 60 * 45;
+    private static final float SHAKE_LEAVES = 0.6f;
+    private static final float SHAKE_APPLE = 0.1f;
     private static final Pattern PLAYER_ID = Pattern.compile("[A-Za-z0-9_-]{1,32}");
 
     private static final class Session {
@@ -64,6 +70,7 @@ public final class GameServer implements AutoCloseable {
         Pos chest;
         Job job;
         long usedAt = -USE_COOLDOWN;
+        long shookAt = -SHAKE_COOLDOWN;
         long struckAt = -STRIKE_COOLDOWN;
         long bittenAt = -GRACE;
         ServerMessage.Stats sentStats;
@@ -103,6 +110,8 @@ public final class GameServer implements AutoCloseable {
     private final List<Mob> mobs = new ArrayList<>();
     private int nextMob = 1;
     private int nextItem = 1;
+    /** When each tree last gave something; forgotten on restart. */
+    private final Map<Pos, Long> shaken = new HashMap<>();
     private boolean naturalSpawns = true;
     private boolean dirty;
     private volatile boolean running;
@@ -288,6 +297,7 @@ public final class GameServer implements AutoCloseable {
             case ClientMessage.FillBottle f -> fill(session, f.x(), f.y(), f.z());
             case ClientMessage.DrinkWater d -> drink(session, d.x(), d.y(), d.z());
             case ClientMessage.DropItem d -> throwAway(session, d);
+            case ClientMessage.ShakeTree s -> shake(session, new Pos(s.x(), s.y(), s.z()));
             case ClientMessage.Craft c -> {
                 Recipe recipe = Recipe.byId(c.recipeId());
                 if (recipe != null && recipe.craft(world, player)) {
@@ -384,6 +394,14 @@ public final class GameServer implements AutoCloseable {
     /** Tests turn this off to have only the creatures they place. */
     public void setNaturalSpawns(boolean on) {
         naturalSpawns = on;
+    }
+
+    /** Puts a tree on the surface before the server starts; for the smoke run. */
+    public void plant(int x, int y) {
+        if (thread != null) {
+            throw new IllegalStateException("only before the server starts");
+        }
+        data.world().set(x, y, 0, Tile.TREE);
     }
 
     /** Places a creature; for tests and the smoke run, before the server thread starts. */
@@ -483,6 +501,46 @@ public final class GameServer implements AutoCloseable {
                     .map(m -> new ServerMessage.MobState(m.id, m.type.id, m.x(), m.y(), m.health(), m.hurt()))
                     .toList()));
         }
+    }
+
+    private void shake(Session session, Pos tree) {
+        Player player = session.sim.player;
+        if (tick - session.shookAt < SHAKE_COOLDOWN || !Rules.inReach(data.world(), player, tree.x(), tree.y(), tree.z())
+                || data.world().get(tree.x(), tree.y(), tree.z()) != Tile.TREE) {
+            return;
+        }
+        session.shookAt = tick;
+        Long last = shaken.get(tree);
+        if (last != null && tick - last < TREE_RESTS) {
+            return;
+        }
+        shaken.put(tree, tick);
+        if (random.nextFloat() < SHAKE_LEAVES) {
+            fall(player, tree, Item.LEAVES, 1 + random.nextInt(2));
+        }
+        if (random.nextFloat() < SHAKE_APPLE) {
+            fall(player, tree, Item.APPLE, 1);
+        }
+    }
+
+    /** Lands on the open ground next to the tree that is closest to whoever shook it. */
+    private void fall(Player player, Pos tree, Item item, int count) {
+        float bestX = player.x();
+        float bestY = player.y();
+        double best = Double.MAX_VALUE;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                float x = tree.x() + dx + 0.5f;
+                float y = tree.y() + dy + 0.5f;
+                double distance = Math.hypot(x - player.x(), y - player.y());
+                if (distance < best && data.world().get(tree.x() + dx, tree.y() + dy, tree.z()).walkable) {
+                    best = distance;
+                    bestX = x;
+                    bestY = y;
+                }
+            }
+        }
+        drop(item, count, bestX, bestY, tree.z(), GroundItem.FALL_DELAY);
     }
 
     /** Drops what did not fit at the given spot. */

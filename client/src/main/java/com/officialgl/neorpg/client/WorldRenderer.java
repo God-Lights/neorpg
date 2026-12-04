@@ -18,6 +18,21 @@ final class WorldRenderer {
 
     private final Art art;
 
+    /** A tree that is being shaken, and for how much longer. */
+    private int shakeX;
+    private int shakeY;
+    private float shakeLeft;
+
+    void shake(int x, int y) {
+        shakeX = x;
+        shakeY = y;
+        shakeLeft = 0.35f;
+    }
+
+    void advance(float delta) {
+        shakeLeft = Math.max(0, shakeLeft - delta);
+    }
+
     WorldRenderer(Art art) {
         this.art = art;
     }
@@ -89,7 +104,8 @@ final class WorldRenderer {
                     boolean hides = tile == Tile.TREE && y < playerRow && playerRow - y <= 2
                             && Math.abs(x + 0.5f - player.x()) < 1f;
                     batch.setColor(light, light, light, hides ? 0.45f : 1f);
-                    object(batch, tile, x, y);
+                    boolean wobbles = shakeLeft > 0 && x == shakeX && y == shakeY;
+                    object(batch, tile, x + (wobbles ? 0.1f * (float) Math.sin(shakeLeft * 60) : 0), y);
                 }
             }
         }
@@ -127,7 +143,7 @@ final class WorldRenderer {
         return z == 0 ? Tile.GRASS : Tile.DIRT;
     }
 
-    private void object(SpriteBatch batch, Tile tile, int x, int y) {
+    private void object(SpriteBatch batch, Tile tile, float x, int y) {
         TextureRegion region = art.object(tile);
         float w = region.getRegionWidth() * PIXEL;
         float h = region.getRegionHeight() * PIXEL;
