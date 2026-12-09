@@ -1253,6 +1253,12 @@ public final class GameServer implements AutoCloseable {
         for (Session session : sessions) {
             receive(session);
         }
+        // Everyone still connected is told, so they can go back to their menu.
+        for (Session session : List.copyOf(sessions)) {
+            if (session.remote || session.connection.closed()) {
+                drop(session, "the server is shutting down");
+            }
+        }
         try (store) {
             save();
         } catch (IOException e) {

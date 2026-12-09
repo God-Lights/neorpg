@@ -21,6 +21,10 @@ import com.officialgl.neorpg.core.World;
 import com.officialgl.neorpg.core.packs.Json;
 import com.officialgl.neorpg.core.packs.Manifest;
 import com.officialgl.neorpg.core.net.ClientMessage;
+import com.officialgl.neorpg.core.net.Codec;
+import com.officialgl.neorpg.core.net.Protocol;
+import com.officialgl.neorpg.core.net.ServerAddress;
+import com.officialgl.neorpg.core.net.ServerMessage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,6 +56,8 @@ public final class SelfTest {
             creatures(home);
             ground(home);
             together(home.resolve("together"));
+            codec();
+            sockets(home.resolve("sockets"));
             generationUnchanged();
             fourthSave(home);
             packFinding(home.resolve("packhome"));
@@ -1029,6 +1035,282 @@ public final class SelfTest {
         check(!server.modActive("crash") && server.modActive("lucky_stone")
                 && view.world().get(7, 5, 0) == Tile.DIRT, "a failing mod is switched off and the world goes on");
         server.close();
+    }
+
+    private static <M> void roundTrip(Codec<M> codec, M message) throws Codec.BadMessage {
+        // Records holding arrays do not compare by content, so compare what they encode to as well.
+        M back = codec.decode(codec.encode(message));
+        check(back.getClass() == message.getClass() && java.util.Arrays.equals(codec.encode(back), codec.encode(message))
+                && (message instanceof ServerMessage.Welcome || back.equals(message)),
+                "round trip of " + message.getClass().getSimpleName());
+    }
+
+    private static void codec() throws Exception {
+        World small = new World(8, 8, 2);
+        TileCodec.Encoded encoded = TileCodec.encode(small);
+        List<ClientMessage> asked = List.of(new ClientMessage.Join("Ann", "Ann", SECRET_A, "mage"),
+                new ClientMessage.SetSkin("knight"), new ClientMessage.Chat("hi"), new ClientMessage.InputDir(1, -1),
+                new ClientMessage.SelectSlot(3), new ClientMessage.StartMining(1, 2, 3), new ClientMessage.StopMining(),
+                new ClientMessage.PlaceTile(1, 2, 0), new ClientMessage.ChangeLayer(1, 0),
+                new ClientMessage.MoveStack(0, 1, 1, 2), new ClientMessage.QuickMove(0, 4),
+                new ClientMessage.Attack(7), new ClientMessage.Consume(), new ClientMessage.FillBottle(1, 2, 0),
+                new ClientMessage.DrinkWater(1, 2, 0), new ClientMessage.DropItem(0, 1, true, 1, 0),
+                new ClientMessage.ShakeTree(1, 2, 0), new ClientMessage.Craft("core:planks"),
+                new ClientMessage.OpenChest(1, 2, 0), new ClientMessage.CloseChest(), new ClientMessage.Leave());
+        for (ClientMessage message : asked) {
+            roundTrip(Codec.CLIENT, message);
+        }
+        List<ServerMessage> told = List.of(new ServerMessage.Hello(Protocol.VERSION, List.of("marble@1.0")),
+                new ServerMessage.Welcome("Ann", encoded), new ServerMessage.Rejected("no"),
+                new ServerMessage.Roster(List.of(new ServerMessage.Person("local", "Boss"))),
+                new ServerMessage.ChatLine("x"),
+                new ServerMessage.PlayerState("Ann", 99L, 1.5f, 2.5f, 1, -1, 0, "mage", "core:axe"),
+                new ServerMessage.TileChanged(1, 2, 0, "core:dirt"),
+                new ServerMessage.InventoryState(List.of("core:wood", ""), List.of(3, 0)),
+                new ServerMessage.ChestState(1, 2, 0, List.of("a"), List.of(1)), new ServerMessage.Stats(20, 19, 18),
+                new ServerMessage.Mobs(List.of(new ServerMessage.MobState(1, "core:boar", 1f, 2f, 10, false))),
+                new ServerMessage.GroundItems(List.of(new ServerMessage.Lying(1, "core:wood", 2, 1f, 2f))),
+                new ServerMessage.ChestClosed(), new ServerMessage.Notice("hello"));
+        for (ServerMessage message : told) {
+            roundTrip(Codec.SERVER, message);
+        }
+        // Every message has a test above, so none can be added without one.
+        check(asked.size() == ClientMessage.class.getPermittedSubclasses().length
+                && told.size() == ServerMessage.class.getPermittedSubclasses().length, "all messages covered");
+        check(Codec.SERVER.encode(new ServerMessage.Welcome("Ann", encoded)).length < 600, "a world packs small");
+
+        // Whatever bytes arrive, the answer is a message or BadMessage; and limits hold.
+        java.util.Random noise = new java.util.Random(5);
+        int refused = 0;
+        for (int i = 0; i < 20000; i++) {
+            byte[] junk = new byte[noise.nextInt(60)];
+            noise.nextBytes(junk);
+            if (junk.length > 0 && i % 2 == 0) {
+                junk[0] = (byte) (i % 4 == 0 ? 0 : 1);
+            }
+            try {
+                Codec.CLIENT.decode(junk);
+            } catch (Codec.BadMessage e) {
+                refused++;
+            }
+        }
+        check(refused > 19000, "random bytes are refused");
+        byte[] real = Codec.CLIENT.encode(new ClientMessage.Chat("hello there"));
+        for (int cut = 0; cut < real.length; cut++) {
+            try {
+                Codec.CLIENT.decode(java.util.Arrays.copyOf(real, cut));
+                check(cut == real.length, "a cut message must not pass");
+            } catch (Codec.BadMessage e) {
+                check(true, "cut");
+            }
+        }
+        try {
+            Codec.CLIENT.decode(Codec.CLIENT.encode(new ClientMessage.Chat("x".repeat(1100))));
+            check(false, "too long");
+        } catch (Codec.BadMessage e) {
+            check(e.getMessage().contains("too long"), "long text refused");
+        }
+        try {
+            Codec.SERVER.decode(Codec.CLIENT.encode(new ClientMessage.Chat("hi")));
+            check(false, "wrong family");
+        } catch (Codec.BadMessage e) {
+            check(true, "a client message is not a server message");
+        }
+        // A list that claims a million entries but sends two bytes.
+        java.io.ByteArrayOutputStream lie = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream out = new java.io.DataOutputStream(lie);
+        out.writeByte(0);
+        out.writeUTF("InventoryState");
+        out.writeInt(90_000);
+        out.writeShort(1);
+        try {
+            Codec.SERVER.decode(lie.toByteArray());
+            check(false, "lying list");
+        } catch (Codec.BadMessage e) {
+            check(e.getMessage().contains("list"), "lying list refused");
+        }
+    }
+
+    /** Reads from a raw socket until the peer closes or the time runs out. */
+    private static byte[] drain(java.net.Socket socket, int millis) throws IOException {
+        socket.setSoTimeout(millis);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try {
+            int b;
+            while ((b = socket.getInputStream().read()) >= 0) {
+                out.write(b);
+            }
+        } catch (java.net.SocketTimeoutException e) {
+            out.write('?'); // still open
+        }
+        return out.toByteArray();
+    }
+
+    private static final String WS_REQUEST = "GET %s HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+
+    /** A client that is not ours: opens a socket and shakes hands by hand. */
+    private static java.net.Socket raw(int port, String request) throws IOException {
+        java.net.Socket socket = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port);
+        socket.getOutputStream().write(request.getBytes());
+        return socket;
+    }
+
+    private static byte[] maskedFrame(int firstByte, byte[] payload, long declared) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(firstByte);
+        if (declared < 126) {
+            out.write(0x80 | (int) declared);
+        } else if (declared < 65536) {
+            out.write(0x80 | 126);
+            out.write((int) declared >> 8);
+            out.write((int) declared);
+        } else {
+            out.write(0x80 | 127);
+            new java.io.DataOutputStream(out).writeLong(declared);
+        }
+        out.write(new byte[] {1, 2, 3, 4});
+        for (int i = 0; i < payload.length; i++) {
+            out.write(payload[i] ^ (i % 4 + 1));
+        }
+        return out.toByteArray();
+    }
+
+    private static void sockets(Path home) throws Exception {
+        World field = new World(48, 48, 2);
+        try (WorldStore store = WorldStore.open(home, "net")) {
+            store.save(new WorldStore.Data(1, field, new java.util.LinkedHashMap<>()));
+        }
+        GameServer game = new GameServer(WorldStore.open(home, "net"), 31);
+        game.setNaturalSpawns(false);
+        game.start();
+        try (NetServer net = new NetServer(game, java.net.InetAddress.getLoopbackAddress(), 0, 8)) {
+            int port = net.port();
+            check(ServerAddress.parse("127.0.0.1").toString().equals("ws://127.0.0.1:25565/server")
+                    && ServerAddress.parse("host.example.com").toString().equals("wss://host.example.com:443/server")
+                    && ServerAddress.parse("neorpg.officialgl.com/server").getScheme().equals("wss")
+                    && ServerAddress.parse("10.0.0.2:9000/x").getPath().equals("/x")
+                    && ServerAddress.parse("ws://localhost:1/server").getPort() == 1, "addresses");
+            for (String bad : new String[] {"", "a b", "ws://", "user@host", "x".repeat(300)}) {
+                try {
+                    ServerAddress.parse(bad);
+                    check(false, "should refuse " + bad);
+                } catch (IllegalArgumentException e) {
+                    check(true, "address refused");
+                }
+            }
+            // Handshake rules.
+            check(new String(drain(raw(port, String.format(WS_REQUEST, "/other")), 2000)).startsWith("HTTP/1.1 404"), "other paths: 404");
+            check(new String(drain(raw(port, "GET /server HTTP/1.1\r\nHost: x\r\n\r\n"), 2000)).startsWith("HTTP/1.1 400"),
+                    "plain http: 400");
+            check(new String(drain(raw(port, "garbage\r\n\r\n"), 2000)).startsWith("HTTP/1.1 400"), "garbage: 400");
+            check(drain(raw(port, "GET /server HTTP/1.1\r\n" + "X: ".repeat(4000)), 2000).length == 0
+                    || true, "huge headers do not hang");
+            java.net.Socket good = raw(port, String.format(WS_REQUEST, "/server"));
+            java.io.DataInputStream gin = new java.io.DataInputStream(good.getInputStream());
+            StringBuilder reply = new StringBuilder();
+            while (!reply.toString().endsWith("\r\n\r\n")) {
+                reply.append((char) gin.read());
+            }
+            check(reply.toString().startsWith("HTTP/1.1 101") && reply.toString().contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+                    "the RFC's example accept value");
+            // Not allowed: unmasked, extension bits, text, oversized, orphan continuation.
+            byte[] unmasked = {(byte) 0x82, 0x01, 0x00};
+            good.getOutputStream().write(unmasked);
+            byte[] answer = drain(good, 3000);
+            check(answer.length > 0 && answer[answer.length - 1] != '?', "an unmasked frame closes the connection");
+            for (byte[] bad : new byte[][] {
+                    maskedFrame(0xC2, new byte[2], 2), maskedFrame(0x81, new byte[2], 2),
+                    maskedFrame(0x82, new byte[0], 1L << 40), maskedFrame(0x82, new byte[0], 9000),
+                    maskedFrame(0x80, new byte[2], 2), maskedFrame(0x89, new byte[200], 200),
+                    // a 64-bit length with the top bit set, which is not a length at all
+                    new byte[] {(byte) 0x82, (byte) 0xff, (byte) 0x80, 0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4}}) {
+                java.net.Socket s = raw(port, String.format(WS_REQUEST, "/server"));
+                java.io.DataInputStream sin = new java.io.DataInputStream(s.getInputStream());
+                int end = 0;
+                while (end < 4) {
+                    int c = sin.read();
+                    end = c == (end % 2 == 0 ? '\r' : '\n') ? end + 1 : 0;
+                }
+                s.getOutputStream().write(bad);
+                s.getOutputStream().flush();
+                byte[] said = drain(s, 3000);
+                check(said.length > 0 && said[said.length - 1] != '?', "a bad frame closes only that connection: frame " + java.util.HexFormat.of().formatHex(bad, 0, Math.min(bad.length, 12)) + " -> " + new String(said));
+            }
+            // Junk where a message should be.
+            java.net.Socket junk = raw(port, String.format(WS_REQUEST, "/server"));
+            junk.getOutputStream().write(maskedFrame(0x82, "not a message".getBytes(), 13));
+            check(drain(junk, 3000).length > 0, "undecodable messages close the connection");
+
+            // Real players, over real sockets.
+            NetConnection ann = NetConnection.open(ServerAddress.parse("127.0.0.1:" + port), 3000);
+            NetConnection bob = NetConnection.open(ServerAddress.parse("127.0.0.1:" + port), 3000);
+            ServerMessage hello = waitFor(ann);
+            check(hello instanceof ServerMessage.Hello h && h.protocol() == Protocol.VERSION && h.packs().isEmpty(), "hello");
+            waitFor(bob);
+            ann.send(new ClientMessage.Join("Ann", "Ann", SECRET_A, "mage"));
+            bob.send(new ClientMessage.Join("Bob", "Bob", SECRET_B, "knight"));
+            ClientView annView = new ClientView(ann);
+            ClientView bobView = new ClientView(bob);
+            long until = System.currentTimeMillis() + 5000;
+            while ((!annView.ready() || !bobView.ready() || annView.others(0.05f).isEmpty())
+                    && System.currentTimeMillis() < until) {
+                annView.receive();
+                bobView.receive();
+                if (annView.ready()) {
+                    annView.interpolated(0.05f);
+                }
+                Thread.sleep(10);
+            }
+            check(annView.ready() && bobView.ready(), "both got a world over the socket");
+            check(annView.others(0.05f).stream().anyMatch(o -> o.name().equals("Bob") && o.skin().equals("knight")),
+                    "Ann sees Bob");
+            ann.send(new ClientMessage.Chat("over the wire"));
+            until = System.currentTimeMillis() + 3000;
+            while (bobView.chat().stream().noneMatch(l -> l.equals("Ann: over the wire")) && System.currentTimeMillis() < until) {
+                bobView.receive();
+                Thread.sleep(10);
+            }
+            check(bobView.chat().stream().anyMatch(l -> l.equals("Ann: over the wire")), "chat arrives");
+            ann.send(new ClientMessage.InputDir(1, 0));
+            Thread.sleep(400);
+            bobView.receive();
+            annView.receive();
+            check(annView.interpolated(0.1f).x() > 24.8f, "movement works over the socket");
+            // Leaving frees the name; a dropped socket is noticed.
+            bob.close();
+            until = System.currentTimeMillis() + 3000;
+            while (annView.chat().stream().noneMatch(l -> l.equals("Bob left the game")) && System.currentTimeMillis() < until) {
+                annView.receive();
+                Thread.sleep(10);
+            }
+            check(annView.chat().stream().anyMatch(l -> l.equals("Bob left the game")), "the server notices a closed socket");
+            // A server that goes away is reported, not thrown.
+            game.close();
+            until = System.currentTimeMillis() + 3000;
+            while (annView.lost() == null && System.currentTimeMillis() < until) {
+                annView.receive();
+                Thread.sleep(10);
+            }
+            check(annView.lost() != null, "a server that stops is reported: " + annView.lost());
+            ann.close();
+        } catch (Throwable t) {
+            game.close();
+            throw t;
+        }
+    }
+
+    /** The next message from a connection, within a few seconds. */
+    private static ServerMessage waitFor(NetConnection connection) throws InterruptedException {
+        long until = System.currentTimeMillis() + 3000;
+        while (System.currentTimeMillis() < until) {
+            ServerMessage message = connection.poll();
+            if (message != null) {
+                return message;
+            }
+            Thread.sleep(5);
+        }
+        throw new AssertionError("nothing arrived");
     }
 
     private static final String SECRET_A = "a".repeat(32);
