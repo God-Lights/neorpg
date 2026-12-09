@@ -103,10 +103,10 @@ final class NeoRpgGame extends ScreenAdapter {
     public void show() {
         view = new ClientView(server.connect());
         server.start();
-        view.send(new ClientMessage.Join(PLAYER_ID, app.profileName(), "", art.skins.get(0).name()));
         batch = app.batch;
         font = app.font;
         art = app.art;
+        view.send(new ClientMessage.Join(PLAYER_ID, app.profileName(), "", art.skins.get(0).name()));
         renderer = new WorldRenderer(art);
         hud = new Hud(batch, font, art);
         if (smoke) {
