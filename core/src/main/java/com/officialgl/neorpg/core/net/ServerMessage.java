@@ -4,13 +4,29 @@ import com.officialgl.neorpg.core.TileCodec;
 import java.util.List;
 
 public sealed interface ServerMessage {
+    /** The first thing a network client hears: the rules of the conversation and the packs in use. */
+    record Hello(int protocol, List<String> packs) implements ServerMessage {
+    }
+
     record Welcome(String playerId, TileCodec.Encoded world) implements ServerMessage {
+    }
+
+    /** Who is here, by save id. */
+    record Roster(List<Person> people) implements ServerMessage {
+    }
+
+    record Person(String id, String name) {
+    }
+
+    record ChatLine(String text) implements ServerMessage {
     }
 
     record Rejected(String reason) implements ServerMessage {
     }
 
-    record PlayerState(String playerId, long tick, float x, float y, int z) implements ServerMessage {
+    /** @param skin the look by name; held is an item id or "" */
+    record PlayerState(String playerId, long tick, float x, float y, int z, int faceX, int faceY, String skin,
+            String held) implements ServerMessage {
     }
 
     record TileChanged(int x, int y, int z, String tileId) implements ServerMessage {

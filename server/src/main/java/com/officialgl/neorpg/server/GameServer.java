@@ -70,6 +70,14 @@ public final class GameServer implements AutoCloseable {
         int dirY;
         int selected;
         Pos chest;
+        /** Over the network, so it has to prove who it is. */
+        boolean remote;
+        String address = "";
+        String name = "";
+        String skin = "";
+        int faceX;
+        int faceY = -1;
+        long chatAt = -CHAT_COOLDOWN;
         Job job;
         long usedAt = -USE_COOLDOWN;
         long shookAt = -SHAKE_COOLDOWN;
@@ -111,6 +119,11 @@ public final class GameServer implements AutoCloseable {
     /** Things mods said before there was anyone to hear them. */
     private final List<String> unheard = new ArrayList<>();
     private static final int MOD_TICK = 20;
+    private static final int CHAT_COOLDOWN = 10;
+    private static final float SEE_PLAYERS = 40;
+    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_ -]{1,16}");
+    private static final Pattern SKIN = Pattern.compile("[a-z0-9_]{1,24}");
+    private static final Pattern REMOTE_ID = Pattern.compile("[A-Za-z0-9_-]{1,16}");
     private final WorldStore.Data data;
     private final List<Session> sessions = new CopyOnWriteArrayList<>();
     private long tick;
@@ -166,10 +179,29 @@ public final class GameServer implements AutoCloseable {
         store.save(data);
     }
 
+    /** The way in for the player at this computer. */
     public Connection<ServerMessage, ClientMessage> connect() {
         Loopback link = Loopback.create();
         sessions.add(new Session(link.server()));
         return link.client();
+    }
+
+    /**
+     * The way in for someone over the network: it has to give a secret, and may not use the
+     * host's own name.
+     */
+    public Connection<ServerMessage, ClientMessage> connectRemote(String address) {
+        Loopback link = Loopback.create();
+        Session session = new Session(link.server());
+        session.remote = true;
+        session.address = address;
+        sessions.add(session);
+        return link.client();
+    }
+
+    /** Bytes the net layer has to say about the packs in use: id@version. */
+    public List<String> packLabels() {
+        return packs.stream().map(pack -> pack.id() + "@" + pack.manifest().version()).toList();
     }
 
     public void start() {
@@ -232,6 +264,14 @@ public final class GameServer implements AutoCloseable {
             receive(session);
         }
         for (Session session : sessions) {
+            // Someone who cannot keep up, or who floods us, is let go.
+            if (session.connection.overloaded()) {
+                drop(session, "connection too slow");
+            } else if (session.connection.closed()) {
+                drop(session, null);
+            }
+        }
+        for (Session session : sessions) {
             if (session.sim != null) {
                 float x = session.sim.player.x();
                 float y = session.sim.player.y();
@@ -273,7 +313,15 @@ public final class GameServer implements AutoCloseable {
         for (Session session : sessions) {
             if (session.sim != null) {
                 Player p = session.sim.player;
-                broadcast(new ServerMessage.PlayerState(session.id, tick, p.x(), p.y(), p.z()));
+                ServerMessage.PlayerState state = new ServerMessage.PlayerState(session.id, tick, p.x(), p.y(),
+                        p.z(), session.faceX, session.faceY, session.skin, heldId(session));
+                for (Session viewer : sessions) {
+                    // Everyone sees themselves; others only when near and on the same layer.
+                    if (viewer.sim != null && (viewer == session || viewer.sim.player.z() == p.z()
+                            && Math.hypot(viewer.sim.player.x() - p.x(), viewer.sim.player.y() - p.y()) <= SEE_PLAYERS)) {
+                        viewer.connection.send(state);
+                    }
+                }
             }
         }
         if (tick % AUTOSAVE_TICKS == 0 && dirty) {
@@ -297,8 +345,12 @@ public final class GameServer implements AutoCloseable {
     }
 
     private void handle(Session session, ClientMessage message) {
+        if (message instanceof ClientMessage.Leave) {
+            drop(session, null); // also for a connection that never joined
+            return;
+        }
         if (message instanceof ClientMessage.Join join) {
-            join(session, join.playerId());
+            join(session, join);
             return;
         }
         if (session.sim == null) {
@@ -310,7 +362,14 @@ public final class GameServer implements AutoCloseable {
             case ClientMessage.InputDir input -> {
                 session.dirX = Integer.signum(input.dirX());
                 session.dirY = Integer.signum(input.dirY());
+                if (session.dirX != 0 || session.dirY != 0) {
+                    // Sideways wins on diagonals, as it does on the client.
+                    session.faceX = session.dirX;
+                    session.faceY = session.dirX != 0 ? 0 : session.dirY;
+                }
             }
+            case ClientMessage.SetSkin s -> session.skin = SKIN.matcher(s.skin()).matches() ? s.skin() : "";
+            case ClientMessage.Chat chat -> say(session, chat.text());
             case ClientMessage.SelectSlot s -> {
                 if (s.slot() >= 0 && s.slot() < Inventory.HOTBAR) {
                     session.selected = s.slot();
@@ -375,11 +434,9 @@ public final class GameServer implements AutoCloseable {
                 }
             }
             case ClientMessage.CloseChest close -> closeChest(session);
-            case ClientMessage.Leave leave -> {
-                session.sim = null;
-                sessions.remove(session);
-            }
             case ClientMessage.Join join -> {
+            }
+            case ClientMessage.Leave leave -> {
             }
         }
     }
@@ -800,15 +857,65 @@ public final class GameServer implements AutoCloseable {
         return tiles;
     }
 
-    private void join(Session session, String id) {
+    private String heldId(Session session) {
+        Item.Stack held = session.sim.player.inventory.get(session.selected);
+        return held == null ? "" : held.item().id;
+    }
+
+    /** Removes a session and tells it why, if it is still listening. */
+    private void drop(Session session, String reason) {
+        if (!sessions.remove(session)) {
+            return;
+        }
+        if (reason != null) {
+            session.connection.send(new ServerMessage.Rejected(reason));
+        }
+        boolean joined = session.sim != null;
+        session.sim = null;
+        session.connection.close();
+        if (joined) {
+            sendRoster();
+            broadcast(new ServerMessage.ChatLine(session.name + " left the game"));
+        }
+    }
+
+    private void sendRoster() {
+        List<ServerMessage.Person> people = sessions.stream().filter(s -> s.sim != null)
+                .map(s -> new ServerMessage.Person(s.id, s.name)).toList();
+        broadcast(new ServerMessage.Roster(people));
+    }
+
+    private void say(Session session, String text) {
+        if (tick - session.chatAt < CHAT_COOLDOWN) {
+            return;
+        }
+        session.chatAt = tick;
+        String clean = text.replaceAll("[^\\x20-\\x7e]", "").strip();
+        if (!clean.isEmpty()) {
+            broadcast(new ServerMessage.ChatLine(session.name + ": " + clean.substring(0, Math.min(200, clean.length()))));
+        }
+    }
+
+    private void join(Session session, ClientMessage.Join join) {
         if (session.sim != null) {
             return;
         }
+        String id = join.playerId();
         if (id == null || !PLAYER_ID.matcher(id).matches()
                 || sessions.stream().anyMatch(s -> s.sim != null && s.id.equals(id))) {
-            session.connection.send(new ServerMessage.Rejected("player id is invalid or already in use"));
+            session.connection.send(new ServerMessage.Rejected("that name is invalid or already in use"));
             return;
         }
+        if (session.remote) {
+            String refusal = identify(id, join.secret());
+            if (refusal != null) {
+                session.connection.send(new ServerMessage.Rejected(refusal));
+                return;
+            }
+        }
+        String wanted = join.name() != null && NAME.matcher(join.name().strip()).matches() ? join.name().strip() : id;
+        session.name = uniqueName(wanted);
+        session.skin = join.skin() != null && SKIN.matcher(join.skin()).matches() ? join.skin() : "";
         Player player = data.players().get(id);
         World world = data.world();
         if (player == null || !standable(world, player)) {
@@ -831,8 +938,50 @@ public final class GameServer implements AutoCloseable {
         sendInventory(session);
         unheard.forEach(text -> session.connection.send(new ServerMessage.Notice(text)));
         unheard.clear();
+        sendRoster();
+        broadcast(new ServerMessage.ChatLine(session.name + " joined the game"));
         mods.join(id);
         reportMods();
+    }
+
+    /** Two people with the same name would be impossible to tell apart. */
+    private String uniqueName(String wanted) {
+        String name = wanted;
+        for (int n = 2; true; n++) {
+            String candidate = name;
+            if (sessions.stream().noneMatch(s -> s.sim != null && s.name.equalsIgnoreCase(candidate))) {
+                return name;
+            }
+            name = wanted + "#" + n;
+        }
+    }
+
+    /**
+     * Checks a network player against the save. The first join with a name claims it; after that
+     * only the same secret gets in. @return why not, or null
+     */
+    private String identify(String id, String secret) {
+        if (id.equals("local") || !REMOTE_ID.matcher(id).matches()) {
+            return "that name is not available (use up to 16 letters, digits, _ or -)";
+        }
+        if (secret == null || secret.length() < 16 || secret.length() > 128) {
+            return "this client did not give a secret";
+        }
+        String hash;
+        try {
+            hash = java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        String known = data.secrets().get(id);
+        if (known == null) {
+            data.secrets().put(id, hash);
+            dirty = true;
+            return null;
+        }
+        return java.security.MessageDigest.isEqual(known.getBytes(), hash.getBytes())
+                ? null : "that name belongs to someone else (wrong secret)";
     }
 
     private ModHost loadMods() throws IOException {

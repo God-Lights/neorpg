@@ -43,10 +43,14 @@ final class WorldRenderer {
     }
 
     void draw(SpriteBatch batch, World world, Player player, Pose pose, List<ClientView.MobView> mobs,
-            List<ServerMessage.Lying> lying, float time, float halfW, float halfH) {
-        // Back to front, so nearer creatures cover farther ones.
-        List<ClientView.MobView> waiting = new ArrayList<>(mobs);
-        waiting.sort(Comparator.comparingDouble(ClientView.MobView::y).reversed());
+            List<ClientView.Other> others, List<ServerMessage.Lying> lying, float time, float halfW, float halfH) {
+        // Back to front, so nearer creatures and players cover farther ones.
+        List<Standing> waiting = new ArrayList<>();
+        mobs.forEach(mob -> waiting.add(new Standing(mob.y(), light -> mob(batch, mob, light))));
+        for (ClientView.Other other : others) {
+            waiting.add(new Standing(other.y(), light -> other(batch, other, time, light)));
+        }
+        waiting.sort(Comparator.comparingDouble(Standing::y).reversed());
         int drawn = 0;
         int z = player.z();
         // Deeper layers are darker.
@@ -90,8 +94,8 @@ final class WorldRenderer {
         int playerRow = (int) Math.floor(player.y());
         boolean playerDrawn = false;
         for (int y = maxY; y >= minY; y--) {
-            while (drawn < waiting.size() && y < (int) Math.floor(waiting.get(drawn).y())) {
-                mob(batch, waiting.get(drawn++), light);
+            while (drawn < waiting.size() && y < (int) Math.floor(waiting.get(drawn).y)) {
+                waiting.get(drawn++).draw.accept(light);
             }
             if (!playerDrawn && y < playerRow) {
                 player(batch, player, pose, light);
@@ -110,12 +114,25 @@ final class WorldRenderer {
             }
         }
         while (drawn < waiting.size()) {
-            mob(batch, waiting.get(drawn++), light);
+            waiting.get(drawn++).draw.accept(light);
         }
         if (!playerDrawn) {
             player(batch, player, pose, light);
         }
         batch.setColor(1, 1, 1, 1);
+    }
+
+    private record Standing(float y, java.util.function.Consumer<Float> draw) {
+    }
+
+    /** Another player: their own skin, facing and held item. */
+    private void other(SpriteBatch batch, ClientView.Other other, float time, float light) {
+        Art.Skin skin = art.skins.stream().filter(s -> s.name().equals(other.skin())).findFirst()
+                .orElse(art.skins.get(0));
+        com.officialgl.neorpg.core.Item held = other.held().isEmpty() ? null
+                : com.officialgl.neorpg.core.Content.findItem(other.held());
+        Pose pose = new Pose(skin, other.faceX(), other.faceY(), other.walking() ? time : 0, 0, held);
+        player(batch, new Player(other.x(), other.y(), other.z()), pose, light);
     }
 
     private void mob(SpriteBatch batch, ClientView.MobView mob, float light) {

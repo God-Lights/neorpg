@@ -73,6 +73,11 @@ final class NeoRpgGame extends ScreenAdapter {
     private int lastHealth = 20;
     private float hurtTime;
     private List<ClientView.MobView> mobs = List.of();
+    private List<ClientView.Other> others = List.of();
+    private boolean typing;
+    private final StringBuilder chatText = new StringBuilder();
+    private int shownChat;
+    private float chatShown;
     private float strikeWait;
     private float clock;
     /** The smoke run mines this tile as if the mouse were held on it. */
@@ -98,7 +103,7 @@ final class NeoRpgGame extends ScreenAdapter {
     public void show() {
         view = new ClientView(server.connect());
         server.start();
-        view.send(new ClientMessage.Join(PLAYER_ID));
+        view.send(new ClientMessage.Join(PLAYER_ID, app.profileName(), "", art.skins.get(0).name()));
         batch = app.batch;
         font = app.font;
         art = app.art;
@@ -115,6 +120,14 @@ final class NeoRpgGame extends ScreenAdapter {
             public boolean scrolled(float amountX, float amountY) {
                 slot = Math.floorMod(slot + (int) Math.signum(amountY), Inventory.HOTBAR);
                 return true;
+            }
+
+            @Override
+            public boolean keyTyped(char character) {
+                if (typing && character >= ' ' && character < 127 && chatText.length() < 120) {
+                    chatText.append(character);
+                }
+                return typing;
             }
         });
         hudView = new ScreenViewport();
@@ -135,12 +148,21 @@ final class NeoRpgGame extends ScreenAdapter {
         if (left) {
             return;
         }
-        if (server.failure() != null) {
-            throw new IllegalStateException("the game server stopped", server.failure());
+        if (server != null && server.failure() != null) {
+            left = true;
+            app.leaveWorld("The game server stopped: " + server.failure());
+            return;
         }
         view.receive();
+        chatKeys();
+        if (view.lost() != null) {
+            // Refused, kicked or cut off: back to the menu with the reason, never an error.
+            left = true;
+            app.leaveWorld(view.lost());
+            return;
+        }
         panelWasOpen = panel != Hud.Panel.NONE;
-        if (Gdx.input.isKeyJustPressed(Keys.ESCAPE)) {
+        if (pressed(Keys.ESCAPE)) {
             if (panel == Hud.Panel.NONE) {
                 pause(true);
             } else if (panel == Hud.Panel.PAUSE) {
@@ -148,7 +170,7 @@ final class NeoRpgGame extends ScreenAdapter {
             } else {
                 closePanel();
             }
-        } else if (Gdx.input.isKeyJustPressed(Keys.E) && panel != Hud.Panel.PAUSE) {
+        } else if (pressed(Keys.E) && panel != Hud.Panel.PAUSE) {
             if (panel == Hud.Panel.NONE) {
                 panel = Hud.Panel.INVENTORY;
                 hud.showStation(null);
@@ -191,16 +213,17 @@ final class NeoRpgGame extends ScreenAdapter {
             sentDirY = dirY;
             view.send(new ClientMessage.InputDir(dirX, dirY));
         }
-        if (panel == Hud.Panel.NONE && Gdx.input.isKeyJustPressed(Keys.Q)) {
-            boolean all = Gdx.input.isKeyPressed(Keys.CONTROL_LEFT) || Gdx.input.isKeyPressed(Keys.CONTROL_RIGHT);
+        if (panel == Hud.Panel.NONE && pressed(Keys.Q)) {
+            boolean all = held(Keys.CONTROL_LEFT) || held(Keys.CONTROL_RIGHT);
             view.send(new ClientMessage.DropItem(ClientMessage.INVENTORY, slot, all, faceX, faceY));
         }
-        if (Gdx.input.isKeyJustPressed(Keys.C)) {
+        if (pressed(Keys.C)) {
             skin = (skin + 1) % art.skins.size();
+            view.send(new ClientMessage.SetSkin(art.skins.get(skin).name()));
         }
         for (int i = 0; i < Inventory.HOTBAR; i++) {
             // Keys 1-9, then 0 for the tenth slot.
-            if (Gdx.input.isKeyJustPressed(i == 9 ? Keys.NUM_0 : Keys.NUM_1 + i)) {
+            if (pressed(i == 9 ? Keys.NUM_0 : Keys.NUM_1 + i)) {
                 slot = i;
             }
         }
@@ -209,12 +232,12 @@ final class NeoRpgGame extends ScreenAdapter {
             select(slot);
         }
         layerHintTime = Math.max(0, layerHintTime - delta);
-        boolean free = panel == Hud.Panel.NONE;
+        boolean free = panel == Hud.Panel.NONE && !typing;
         resendTime += delta;
-        boolean down = Gdx.input.isKeyPressed(Keys.SHIFT_LEFT) || Gdx.input.isKeyPressed(Keys.SHIFT_RIGHT);
-        boolean up = Gdx.input.isKeyPressed(Keys.SPACE);
-        boolean pressed = Gdx.input.isKeyJustPressed(Keys.SHIFT_LEFT)
-                || Gdx.input.isKeyJustPressed(Keys.SHIFT_RIGHT) || Gdx.input.isKeyJustPressed(Keys.SPACE);
+        boolean down = held(Keys.SHIFT_LEFT) || held(Keys.SHIFT_RIGHT);
+        boolean up = held(Keys.SPACE);
+        boolean pressed = pressed(Keys.SHIFT_LEFT)
+                || pressed(Keys.SHIFT_RIGHT) || pressed(Keys.SPACE);
         if (script == null) {
             layerKeys(player, free && (down || up) ? (down ? 1 : -1) : 0, pressed, delta);
         }
@@ -261,7 +284,8 @@ final class NeoRpgGame extends ScreenAdapter {
         mobs = view.mobs(Gdx.graphics.getDeltaTime());
         clock += Gdx.graphics.getDeltaTime();
         renderer.advance(Gdx.graphics.getDeltaTime());
-        renderer.draw(batch, view.world(), player, pose, mobs, view.groundItems(), clock,
+        others = view.others(Gdx.graphics.getDeltaTime());
+        renderer.draw(batch, view.world(), player, pose, mobs, others, view.groundItems(), clock,
                 worldView.getWorldWidth() / 2, worldView.getWorldHeight() / 2);
         editAtMouse(player);
         batch.setColor(Color.WHITE);
@@ -275,7 +299,7 @@ final class NeoRpgGame extends ScreenAdapter {
 
     /** Highlights the tile under the mouse and sends break, place or open requests. */
     private void editAtMouse(Player player) {
-        if (panel != Hud.Panel.NONE) {
+        if (panel != Hud.Panel.NONE || typing) {
             hint = "";
             lastEdit = -1;
             stopMining();
@@ -468,6 +492,36 @@ final class NeoRpgGame extends ScreenAdapter {
         return held == null ? null : held.tool;
     }
 
+    /** Keys do nothing while a chat message is being typed. */
+    private boolean pressed(int key) {
+        return !typing && Gdx.input.isKeyJustPressed(key);
+    }
+
+    private boolean held(int key) {
+        return !typing && Gdx.input.isKeyPressed(key);
+    }
+
+    /** Typing a chat line: Enter sends it, Esc drops it. */
+    private void chatKeys() {
+        if (typing) {
+            if (Gdx.input.isKeyJustPressed(Keys.ENTER)) {
+                if (!chatText.isEmpty()) {
+                    view.send(new ClientMessage.Chat(chatText.toString()));
+                }
+                typing = false;
+            } else if (Gdx.input.isKeyJustPressed(Keys.ESCAPE)) {
+                typing = false;
+            } else if (Gdx.input.isKeyJustPressed(Keys.BACKSPACE) && !chatText.isEmpty()) {
+                chatText.setLength(chatText.length() - 1);
+            }
+        } else if (panel == Hud.Panel.NONE && (Gdx.input.isKeyJustPressed(Keys.T)
+                || Gdx.input.isKeyJustPressed(Keys.ENTER))) {
+            typing = true;
+            chatText.setLength(0);
+            stopMining();
+        }
+    }
+
     private void select(int newSlot) {
         slot = newSlot;
         sentSlot = newSlot;
@@ -519,6 +573,33 @@ final class NeoRpgGame extends ScreenAdapter {
         hud.forgetSelection();
     }
 
+    /** Name tags over other players, and the chat. */
+    private void drawPeople(float width, float height) {
+        float upp = worldView.getUnitsPerPixel();
+        for (ClientView.Other other : others) {
+            float x = (other.x() - camera.position.x) / upp + width / 2;
+            float y = (other.y() - camera.position.y) / upp + height / 2 + 62;
+            font.draw(batch, other.name(), x - 80, y + 14, 160, Align.center, false);
+        }
+        float delta = Gdx.graphics.getDeltaTime();
+        if (view.chatCount() != shownChat) {
+            shownChat = view.chatCount();
+            chatShown = 10;
+        }
+        chatShown -= delta;
+        List<String> lines = view.chat();
+        if (typing || chatShown > 0 && !lines.isEmpty()) {
+            int count = Math.min(8, lines.size());
+            hud.box(4, 96, 520, 22 * count + (typing ? 30 : 6));
+            for (int i = 0; i < count; i++) {
+                font.draw(batch, lines.get(lines.size() - count + i), 12, 96 + 22 * (count - i) + (typing ? 22 : -2));
+            }
+            if (typing) {
+                font.draw(batch, "> " + chatText + "_", 12, 118);
+            }
+        }
+    }
+
     private void drawHud(Player player) {
         hudView.apply();
         batch.setProjectionMatrix(hudView.getCamera().combined);
@@ -552,6 +633,7 @@ final class NeoRpgGame extends ScreenAdapter {
             batch.draw(art.white, 0, 0, width, height);
             batch.setColor(Color.WHITE);
         }
+        drawPeople(width, height);
         hud.stats(view.stats(), width);
         hud.hotbar(view.inventory(), slot, width);
         String advice = layerHintTime > 0 ? layerHint : hint;
@@ -579,12 +661,12 @@ final class NeoRpgGame extends ScreenAdapter {
         return number == null ? 0 : Integer.parseInt(number);
     }
 
-    private static int axis(int negative, int negativeAlt, int positive, int positiveAlt) {
+    private int axis(int negative, int negativeAlt, int positive, int positiveAlt) {
         int value = 0;
-        if (Gdx.input.isKeyPressed(negative) || Gdx.input.isKeyPressed(negativeAlt)) {
+        if (held(negative) || held(negativeAlt)) {
             value--;
         }
-        if (Gdx.input.isKeyPressed(positive) || Gdx.input.isKeyPressed(positiveAlt)) {
+        if (held(positive) || held(positiveAlt)) {
             value++;
         }
         return value;

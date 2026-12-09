@@ -33,12 +33,18 @@ import java.util.zip.GZIPOutputStream;
 /** One world folder: worlds/NAME/world.dat. Holds a lock so only one server uses it. */
 public final class WorldStore implements AutoCloseable {
     private static final int MAGIC = 0x4E525047; // "NRPG"
-    /** 1: resource counts. 2: inventory and chests. 3: health, hunger, thirst. 4: items on the ground. */
-    private static final int VERSION = 4;
+    /** 1: resource counts. 2: inventory and chests. 3: health, hunger, thirst. 4: items on the ground. 5: player secrets. */
+    private static final int VERSION = 5;
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
+    /** @param secrets for each player who joined over the network, a hash of the secret that proves who they are */
     public record Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests,
-            List<GroundItem> ground) {
+            List<GroundItem> ground, Map<String, String> secrets) {
+        public Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests,
+                List<GroundItem> ground) {
+            this(seed, world, players, chests, ground, new LinkedHashMap<>());
+        }
+
         public Data(long seed, World world, Map<String, Player> players, Map<Pos, Inventory> chests) {
             this(seed, world, players, chests, new ArrayList<>());
         }
@@ -183,10 +189,17 @@ public final class WorldStore implements AutoCloseable {
                             in.readInt(), in.readInt(), 0));
                 }
             }
+            Map<String, String> secrets = new LinkedHashMap<>();
+            if (version >= 5) {
+                int total = in.readInt();
+                for (int i = 0; i < total; i++) {
+                    secrets.put(in.readUTF(), in.readUTF());
+                }
+            }
             if (in.read() != -1) {
                 throw new IOException("unexpected data at end of save");
             }
-            return new Data(seed, world, players, chests, ground);
+            return new Data(seed, world, players, chests, ground, secrets);
         }
     }
 
@@ -301,6 +314,11 @@ public final class WorldStore implements AutoCloseable {
             out.writeFloat(item.y);
             out.writeInt(item.z);
             out.writeInt(item.age);
+        }
+        out.writeInt(data.secrets().size());
+        for (Map.Entry<String, String> entry : data.secrets().entrySet()) {
+            out.writeUTF(entry.getKey());
+            out.writeUTF(entry.getValue());
         }
     }
 

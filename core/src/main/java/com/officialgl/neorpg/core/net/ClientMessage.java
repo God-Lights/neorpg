@@ -6,7 +6,22 @@ public sealed interface ClientMessage {
     int INVENTORY = 0;
     int CHEST = 1;
 
-    record Join(String playerId) implements ClientMessage {
+    /**
+     * @param playerId the name in the save; "local" is the host's own character
+     * @param name what other players see
+     * @param secret proves a remote player is who the save says; empty for the host's own session
+     * @param skin the look, by name
+     */
+    record Join(String playerId, String name, String secret, String skin) implements ClientMessage {
+        public Join(String playerId) {
+            this(playerId, playerId, "", "");
+        }
+    }
+
+    record SetSkin(String skin) implements ClientMessage {
+    }
+
+    record Chat(String text) implements ClientMessage {
     }
 
     /** Held movement direction; sent when it changes. */

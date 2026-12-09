@@ -101,15 +101,25 @@ final class NeoRpgApp extends Game {
         return null;
     }
 
-    /** Saves and leaves the current world. */
+    /** The name other players see: from config/profile.txt, English letters and digits only. */
+    String profileName() {
+        String name = new Config(catalog.home()).profileName();
+        return name;
+    }
+
     void leaveWorld() {
+        leaveWorld("");
+    }
+
+    /** Saves and leaves the current world, and shows why on the world list. */
+    void leaveWorld(String reason) {
         pending = () -> {
             Screen old = getScreen();
             setScreen(lobby);
             try {
                 old.dispose();
                 useArt(List.of());
-                lobby.report("");
+                lobby.report(reason);
             } catch (UncheckedIOException | IllegalStateException e) {
                 lobby.report("Saving failed: " + e.getMessage());
             }

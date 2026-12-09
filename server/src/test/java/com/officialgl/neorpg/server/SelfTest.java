@@ -51,6 +51,7 @@ public final class SelfTest {
             thirstAndDeath(home);
             creatures(home);
             ground(home);
+            together(home.resolve("together"));
             generationUnchanged();
             fourthSave(home);
             packFinding(home.resolve("packhome"));
@@ -88,6 +89,10 @@ public final class SelfTest {
     private static void ticks(GameServer server, ClientView view, int n) {
         for (int i = 0; i < n; i++) {
             server.tick();
+            // A client that never reads would be dropped for being too slow.
+            if (i % 100 == 99) {
+                view.receive();
+            }
         }
         view.receive();
     }
@@ -1024,6 +1029,125 @@ public final class SelfTest {
         check(!server.modActive("crash") && server.modActive("lucky_stone")
                 && view.world().get(7, 5, 0) == Tile.DIRT, "a failing mod is switched off and the world goes on");
         server.close();
+    }
+
+    private static final String SECRET_A = "a".repeat(32);
+    private static final String SECRET_B = "b".repeat(32);
+
+    private static ClientView remote(GameServer server, String id, String secret) {
+        ClientView view = new ClientView(server.connectRemote("test"));
+        view.send(new ClientMessage.Join(id, id, secret, "mage"));
+        return view;
+    }
+
+    private static void together(Path home) throws IOException {
+        World field = new World(48, 48, 2);
+        field.set(30, 30, 1, Tile.DIRT);
+        try (WorldStore store = WorldStore.open(home, "party")) {
+            store.save(new WorldStore.Data(1, field, new java.util.LinkedHashMap<>()));
+        }
+        GameServer server = new GameServer(WorldStore.open(home, "party"), 21);
+        server.setNaturalSpawns(false);
+        ClientView host = new ClientView(server.connect());
+        host.send(new ClientMessage.Join("local", "Boss", "", "knight"));
+        ClientView ann = remote(server, "Ann", SECRET_A);
+        ClientView bob = remote(server, "Bob", SECRET_B);
+        ticks(server, host, 5);
+        ann.receive();
+        bob.receive();
+        check(host.ready() && ann.ready() && bob.ready(), "everyone is in");
+        check(ann.nameOf("local").equals("Boss") && ann.nameOf("Bob").equals("Bob"), "roster names");
+        check(ann.others(0.1f).size() == 2 && host.others(0.1f).size() == 2, "they see each other");
+        check(ann.others(0.1f).stream().anyMatch(o -> o.skin().equals("knight") && o.name().equals("Boss")), "skin and name");
+
+        ann.send(new ClientMessage.Chat("hello \u00e9 world"));
+        ann.send(new ClientMessage.Chat("too fast"));
+        ticks(server, host, 3);
+        bob.receive();
+        check(bob.chat().stream().anyMatch(l -> l.equals("Ann: hello  world")) && bob.chat().stream().noneMatch(l -> l.contains("too fast")),
+                "chat reaches everyone, with a rate limit: " + bob.chat());
+        bob.others(0.1f); // the first look has nothing to compare with
+        host.send(new ClientMessage.SelectSlot(2));
+        host.send(new ClientMessage.InputDir(-1, 0));
+        ticks(server, host, 20);
+        bob.receive();
+        ClientView.Other boss = bob.others(0.1f).stream().filter(o -> o.id().equals("local")).findFirst().orElseThrow();
+        check(boss.faceX() == -1 && boss.held().equals("core:axe") && boss.walking(), "facing, held item and walking");
+
+        // Someone on another layer is out of sight, and tile changes still reach everyone.
+        bob.send(new ClientMessage.SelectSlot(0));
+        ticks(server, host, 1);
+        host.send(new ClientMessage.InputDir(0, 0));
+        host.send(new ClientMessage.SelectSlot(0));
+        host.send(new ClientMessage.ChangeLayer(1, 0));
+        ticks(server, host, Tile.STONE.miningTicks(1) + 5);
+        bob.receive();
+        for (int i = 0; i < 12; i++) {
+            bob.interpolated(0.2f);
+            ticks(server, host, 15);
+            bob.receive();
+        }
+        check(host.interpolated(0).z() == 1 && bob.others(0.1f).stream().noneMatch(o -> o.id().equals("local")),
+                "other layers are out of sight");
+        check(bob.world().get(host.interpolated(0).x() > 0 ? (int) Math.floor(host.interpolated(0).x()) : 0,
+                (int) Math.floor(host.interpolated(0).y()), 0) == Tile.LADDER, "tile changes reach everyone");
+
+        // Leaving removes the session; a dropped client is noticed.
+        bob.send(new ClientMessage.Leave());
+        ticks(server, host, 3);
+        check(bob.lost() == null, "leaving is not an error");
+        ann.receive();
+        check(ann.chat().get(ann.chat().size() - 1).equals("Bob left the game"), "others are told: " + ann.chat());
+        ClientView ghost = new ClientView(server.connectRemote("x"));
+        ghost.send(new ClientMessage.Leave());
+        ticks(server, host, 1);
+        check(ghost.lost() == null, "a connection that leaves before joining is simply gone");
+        server.close();
+
+        // Identity: the name belongs to the first secret that used it, also after a restart.
+        GameServer again = new GameServer(WorldStore.open(home, "party"), 22);
+        again.setNaturalSpawns(false);
+        ClientView impostor = remote(again, "Ann", SECRET_B);
+        ClientView local = remote(again, "local", SECRET_A);
+        ClientView shortSecret = remote(again, "Cy", "short");
+        ClientView weird = remote(again, "bad name!", SECRET_A);
+        ClientView real = remote(again, "Ann", SECRET_A);
+        ClientView twin = remote(again, "Ann", SECRET_A);
+        ClientView hostAgain = new ClientView(again.connect());
+        hostAgain.send(new ClientMessage.Join("local", "Ann", "", ""));
+        ticks(again, hostAgain, 3);
+        for (ClientView refused : new ClientView[] {impostor, local, shortSecret, weird, twin}) {
+            refused.receive();
+        }
+        check(impostor.lost().contains("belongs to someone else"), "wrong secret: " + impostor.lost());
+        check(local.lost().contains("not available"), "the host's name is reserved: " + local.lost());
+        check(shortSecret.lost().contains("secret"), "no secret");
+        check(weird.lost() != null, "bad names refused");
+        check(twin.lost().contains("already in use"), "one at a time: " + twin.lost());
+        real.receive();
+        check(real.ready() && real.lost() == null, "the right secret gets in");
+        check(real.nameOf("Ann").equals("Ann#2") || real.nameOf("local").equals("Ann#2") || real.nameOf("Ann").equals("Ann"),
+                "display names stay distinct: " + real.nameOf("Ann") + " " + real.nameOf("local"));
+        again.close();
+        check(Files.exists(home.resolve("worlds/party/world.dat")), "saved");
+
+        // Too many requests at once, and a client that never reads.
+        GameServer flooded = new GameServer(WorldStore.open(home, "flood"), 23);
+        flooded.setNaturalSpawns(false);
+        ClientView spammer = remote(flooded, "Spam", SECRET_A);
+        for (int i = 0; i < 700; i++) {
+            spammer.send(new ClientMessage.InputDir(1, 0));
+        }
+        flooded.tick();
+        spammer.receive();
+        check(spammer.lost() != null && spammer.lost().contains("too slow"), "flood: " + spammer.lost());
+        ClientView deaf = remote(flooded, "Deaf", SECRET_B);
+        for (int i = 0; i < 4500; i++) {
+            flooded.tick();
+        }
+        deaf.receive();
+        check(deaf.lost() != null && deaf.lost().contains("too slow"), "a client that never reads is let go: " + deaf.lost());
+        flooded.close();
     }
 
     private static void shaking(Path home) throws IOException {

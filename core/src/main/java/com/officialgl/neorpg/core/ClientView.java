@@ -12,10 +12,14 @@ import java.util.Map;
 /** The client's own copy of the game, built only from server messages. */
 public final class ClientView {
     private final Connection<ServerMessage, ClientMessage> connection;
-    private final ArrayDeque<ServerMessage.PlayerState> states = new ArrayDeque<>();
+    private final Map<String, Track> tracks = new LinkedHashMap<>();
+    private final Map<String, String> names = new LinkedHashMap<>();
+    private final List<String> chat = new ArrayList<>();
+    private int chatCount;
+    private String lost;
+    private float clock;
     private String playerId;
     private World world;
-    private double renderTick;
     private String notice = "";
     private int noticeCount;
     private final Map<Integer, SeenMob> mobs = new LinkedHashMap<>();
@@ -43,20 +47,21 @@ public final class ClientView {
                     playerId = welcome.playerId();
                     world = TileCodec.decode(welcome.world());
                 }
-                case ServerMessage.Rejected rejected ->
-                        throw new IllegalStateException("server refused: " + rejected.reason());
-                case ServerMessage.PlayerState state -> {
-                    if (state.playerId().equals(playerId)) {
-                        // Never interpolate across layers.
-                        if (!states.isEmpty() && states.peekLast().z() != state.z()) {
-                            states.clear();
-                        }
-                        states.add(state);
-                        while (states.size() > 12) {
-                            states.removeFirst();
-                        }
+                case ServerMessage.Hello hello -> {
+                }
+                case ServerMessage.Rejected rejected -> lost = rejected.reason();
+                case ServerMessage.Roster roster -> {
+                    names.clear();
+                    roster.people().forEach(person -> names.put(person.id(), person.name()));
+                }
+                case ServerMessage.ChatLine line -> {
+                    chat.add(line.text());
+                    chatCount++;
+                    if (chat.size() > 50) {
+                        chat.remove(0);
                     }
                 }
+                case ServerMessage.PlayerState state -> tracks.computeIfAbsent(state.playerId(), id -> new Track()).add(state, clock);
                 case ServerMessage.TileChanged change -> world.set(
                         change.x(), change.y(), change.z(), Tile.byId(change.tileId()));
                 case ServerMessage.InventoryState state ->
@@ -138,7 +143,8 @@ public final class ClientView {
     }
 
     public boolean ready() {
-        return world != null && !states.isEmpty();
+        Track own = tracks.get(playerId);
+        return world != null && own != null && own.latest() != null;
     }
 
     public World world() {
@@ -158,34 +164,122 @@ public final class ClientView {
         return stats;
     }
 
+    /** Why the server is no longer there, or null while connected. A dropped socket reports itself the same way. */
+    public String lost() {
+        return lost;
+    }
+
+    public String nameOf(String id) {
+        return names.getOrDefault(id, id);
+    }
+
+    public List<String> chat() {
+        return chat;
+    }
+
+    /** Goes up with every chat line. */
+    public int chatCount() {
+        return chatCount;
+    }
+
     /**
      * Player to draw, slightly behind the newest server state so movement stays smooth.
      *
      * @param delta seconds since the previous call
      */
     public Player interpolated(float delta) {
-        ServerMessage.PlayerState latest = states.peekLast();
-        double target = latest.tick() - 1.5;
-        renderTick += delta / Simulation.TICK;
-        if (Math.abs(target - renderTick) > 6) {
-            renderTick = target;
-        } else {
-            renderTick += (target - renderTick) * 0.1;
-        }
-        ServerMessage.PlayerState from = states.peekFirst();
-        ServerMessage.PlayerState to = from;
-        for (ServerMessage.PlayerState state : states) {
-            to = state;
-            if (state.tick() >= renderTick) {
-                break;
-            }
-            from = state;
-        }
-        float span = to.tick() - from.tick();
-        float alpha = span <= 0 ? 1f : (float) Math.clamp((renderTick - from.tick()) / span, 0, 1);
-        Player player = new Player(from.x() + (to.x() - from.x()) * alpha,
-                from.y() + (to.y() - from.y()) * alpha, latest.z());
+        clock += delta;
+        Track own = tracks.get(playerId);
+        Seen seen = own.at(delta);
+        Player player = new Player(seen.x, seen.y, own.latest().z());
         player.inventory.copyFrom(inventory);
         return player;
+    }
+
+    /** Another player as drawn this frame. */
+    public record Other(String id, String name, float x, float y, int z, int faceX, int faceY, String skin,
+            String held, boolean walking) {
+    }
+
+    /** The other players on this layer, eased in the same way. Call once a frame after {@link #interpolated}. */
+    public List<Other> others(float delta) {
+        List<Other> result = new ArrayList<>();
+        int layer = tracks.get(playerId).latest().z();
+        for (Map.Entry<String, Track> entry : new ArrayList<>(tracks.entrySet())) {
+            if (entry.getKey().equals(playerId)) {
+                continue;
+            }
+            Track track = entry.getValue();
+            if (clock - track.heard > 1f) {
+                tracks.remove(entry.getKey()); // gone, or out of range
+                continue;
+            }
+            Seen seen = track.at(delta);
+            if (track.latest().z() == layer) {
+                ServerMessage.PlayerState s = track.latest();
+                result.add(new Other(entry.getKey(), nameOf(entry.getKey()), seen.x, seen.y, s.z(), s.faceX(),
+                        s.faceY(), s.skin(), s.held(), seen.walking));
+            }
+        }
+        return result;
+    }
+
+    private record Seen(float x, float y, boolean walking) {
+    }
+
+    /** The recent states of one player, played back a moment late. */
+    private static final class Track {
+        private final ArrayDeque<ServerMessage.PlayerState> states = new ArrayDeque<>();
+        private double renderTick;
+        float heard;
+        private float lastX = Float.NaN;
+        private float lastY;
+        private int layer;
+
+        void add(ServerMessage.PlayerState state, float now) {
+            heard = now;
+            // Never interpolate across layers.
+            if (!states.isEmpty() && states.peekLast().z() != state.z()) {
+                states.clear();
+            }
+            states.add(state);
+            while (states.size() > 12) {
+                states.removeFirst();
+            }
+        }
+
+        ServerMessage.PlayerState latest() {
+            return states.peekLast();
+        }
+
+        Seen at(float delta) {
+            ServerMessage.PlayerState latest = states.peekLast();
+            double target = latest.tick() - 1.5;
+            renderTick += delta / Simulation.TICK;
+            if (Math.abs(target - renderTick) > 6) {
+                renderTick = target;
+            } else {
+                renderTick += (target - renderTick) * 0.1;
+            }
+            ServerMessage.PlayerState from = states.peekFirst();
+            ServerMessage.PlayerState to = from;
+            for (ServerMessage.PlayerState state : states) {
+                to = state;
+                if (state.tick() >= renderTick) {
+                    break;
+                }
+                from = state;
+            }
+            float span = to.tick() - from.tick();
+            float alpha = span <= 0 ? 1f : (float) Math.clamp((renderTick - from.tick()) / span, 0, 1);
+            float x = from.x() + (to.x() - from.x()) * alpha;
+            float y = from.y() + (to.y() - from.y()) * alpha;
+            boolean walking = !Float.isNaN(lastX) && Math.abs(x - lastX) + Math.abs(y - lastY) > 0.0005f
+                    && layer == latest.z();
+            lastX = x;
+            lastY = y;
+            layer = latest.z();
+            return new Seen(x, y, walking);
+        }
     }
 }

@@ -14,6 +14,27 @@ public final class Config {
         this.file = home.resolve("config/resource_packs.txt");
     }
 
+    /** What other players see: the first line of config/profile.txt if it is a usable name, else "Player". */
+    public String profileName() {
+        try {
+            Path profile = file.resolveSibling("profile.txt");
+            if (Files.exists(profile)) {
+                String line = Files.readAllLines(profile, StandardCharsets.UTF_8).stream().findFirst().orElse("").strip();
+                if (line.matches("[A-Za-z0-9_ -]{1,16}")) {
+                    return line;
+                }
+            }
+        } catch (IOException e) {
+            // fall through
+        }
+        return "Player";
+    }
+
+    public void setProfileName(String name) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file.resolveSibling("profile.txt"), name.strip() + "\n", StandardCharsets.UTF_8);
+    }
+
     /** Enabled resource pack ids, lowest priority first. */
     public List<String> resourcePacks() {
         try {
