@@ -190,8 +190,16 @@ HUD 아이콘: `heart, drumstick, water drop, each in 3 states: full, half, empt
 
 1. 시트를 `art/source/`에 저장한다 (파일 이름은 자유).
 2. 어떤 시트가 무엇인지 알려준다.
-3. 슬라이서(`tools/slice_art.py`)와, 애니메이션 프레임을 쓰도록 렌더러를 고친다.
-4. 마음에 안 드는 칸이 있으면 그 칸만 다시 만들어 받아도 된다 (한 칸만 새로 요청 → 같은 칸 위치에 붙여넣기).
+3. **후처리 도구를 한 번 돌린다.** 게임이 실행될 때가 아니라 사람이 손으로, 시트를 받을 때만 한 번 돌린다. 게임은 그 결과 PNG만 읽는다.
+
+   ```bash
+   python3 tools/process_sheet.py character art/source/hero_v2.webp --cols 4 --rows 6 --out art/processed/hero
+   python3 tools/process_sheet.py tools art/source/tools_v2.webp --cols 4 --rows 4 --out art/processed/tools
+   ```
+
+   칸 찾기, 배경 지우기, 한 배율로 줄이기, 발과 몸통 위치 맞추기, 한 팔레트로 색 줄이기를 하고, 각 `out` 폴더에 `preview.png`(확대 미리보기)를 만든다. 도구 시트는 손잡이 위치가 든 `tools.properties`도 만든다. 캐릭터 시트의 왼쪽 모습은 오른쪽을 뒤집어 만든다.
+4. 애니메이션 프레임을 쓰도록 렌더러를 고친다.
+5. 마음에 안 드는 칸이 있으면 그 칸만 다시 만들어 받아도 된다 (한 칸만 새로 요청 → 같은 칸 위치에 붙여넣기).
 
 ## 생성이 잘 안 될 때
 
