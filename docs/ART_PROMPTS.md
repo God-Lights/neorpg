@@ -24,6 +24,10 @@ anywhere. Flat solid dark slate-blue background (#23262d).
 The sheet is a regular grid of EQUAL SQUARE cells separated by thin dark grid lines. Each subject sits
 alone in its cell, centered, with a margin of empty background around it, never touching the cell
 edges or neighbouring cells. Count the cells and make exactly the number requested.
+Every "pixel" of the art is a clean square block of the same size across the whole sheet (about 4x4
+image pixels), with no soft edges, no JPEG-like noise and no dithering. Within a sheet use the same
+scale for every subject. Characters and creatures stand with their feet on the same horizontal line
+in every cell of a row. Use one shared palette of at most 24 colours for the whole sheet.
 ```
 
 **B. 타일용** (바닥과 벽 텍스처)
@@ -36,6 +40,8 @@ separated by 4px dark lines. Each texture fills its WHOLE cell edge to edge: NO 
 drop shadow, NO background showing, and it tiles seamlessly with itself on all four sides (the left
 edge continues into the right edge, the top into the bottom). Subtle variation only, no single large
 focal feature. Count the cells and make exactly the number requested.
+Every "pixel" is a clean square block of the same size (about 4x4 image pixels), no soft edges, no noise.
+Use one shared palette of at most 24 colours for the whole sheet.
 ```
 
 ## 1. 캐릭터 (걷기 애니메이션 포함)
