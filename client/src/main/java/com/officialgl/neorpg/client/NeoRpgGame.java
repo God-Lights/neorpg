@@ -93,20 +93,37 @@ final class NeoRpgGame extends ScreenAdapter {
     private final NeoRpgApp app;
     private boolean left;
 
-    NeoRpgGame(NeoRpgApp app, GameServer server, boolean smoke) {
+    /** A world on someone else's server: where to talk, and who to be there. */
+    record Guest(com.officialgl.neorpg.core.net.Connection<com.officialgl.neorpg.core.net.ServerMessage, ClientMessage> link,
+            String id, String name, String secret) {
+    }
+
+    private final Guest guest;
+    private String lanNote = "";
+
+    /** @param server the world to run here, or null when joining someone else's */
+    NeoRpgGame(NeoRpgApp app, GameServer server, Guest guest, boolean smoke) {
         this.app = app;
         this.server = server;
+        this.guest = guest;
         this.smoke = smoke;
     }
 
     @Override
     public void show() {
-        view = new ClientView(server.connect());
-        server.start();
+        view = new ClientView(guest != null ? guest.link() : server.connect());
+        if (server != null) {
+            server.start();
+        }
         batch = app.batch;
         font = app.font;
         art = app.art;
-        view.send(new ClientMessage.Join(PLAYER_ID, app.profileName(), "", art.skins.get(0).name()));
+        String look = art.skins.get(Math.floorMod(smoke ? parse(System.getenv("NEORPG_SKIN")) : 0, art.skins.size())).name();
+        if (guest != null) {
+            view.send(new ClientMessage.Join(guest.id(), guest.name(), guest.secret(), look));
+        } else {
+            view.send(new ClientMessage.Join(PLAYER_ID, app.profileName(), "", look));
+        }
         renderer = new WorldRenderer(art);
         hud = new Hud(batch, font, art);
         if (smoke) {
@@ -131,7 +148,10 @@ final class NeoRpgGame extends ScreenAdapter {
             }
         });
         hudView = new ScreenViewport();
-        script = smoke ? new SmokeScript(this) : null;
+        script = smoke && guest == null ? new SmokeScript(this) : null;
+        if (smoke) {
+            skin = Math.floorMod(parse(System.getenv("NEORPG_SKIN")), art.skins.size());
+        }
     }
 
     @Override
@@ -265,6 +285,9 @@ final class NeoRpgGame extends ScreenAdapter {
         drawWorld(player);
         drawHud(player);
 
+        if (guest != null && smoke) {
+            guestSmoke(delta);
+        }
         if (script != null) {
             script.update(delta, player);
             skin = Math.floorMod(parse(System.getenv("NEORPG_SKIN")), art.skins.size());
@@ -544,7 +567,9 @@ final class NeoRpgGame extends ScreenAdapter {
         }
         panel = on ? Hud.Panel.PAUSE : Hud.Panel.NONE;
         hud.forgetSelection();
-        server.setPaused(on);
+        if (server != null) {
+            server.setPaused(on); // someone else's world does not stop for us
+        }
     }
 
     /** Whether the world has arrived from the server. */
@@ -557,11 +582,22 @@ final class NeoRpgGame extends ScreenAdapter {
         font.draw(batch, "Game paused", width / 2 - 150, height / 2 + 100, 300, Align.center, false);
         if (hud.menuButton("Back to game", width / 2 - 150, height / 2 + 20, pointer)) {
             pause(false);
-        } else if (hud.menuButton("Save and quit to title", width / 2 - 150, height / 2 - 36, pointer)) {
+        } else if (hud.menuButton(server == null ? "Disconnect" : "Save and quit to title", width / 2 - 150,
+                height / 2 - 36, pointer)) {
             left = true;
             app.leaveWorld();
         } else if (hud.menuButton("Quit game", width / 2 - 150, height / 2 - 92, pointer)) {
             Gdx.app.exit();
+        } else if (server != null && hud.menuButton(app.lanAddress() == null ? "Open to LAN" : "LAN open",
+                width / 2 - 150, height / 2 - 148, pointer)) {
+            lanNote = app.openLan(server);
+        }
+        if (app.lanAddress() != null) {
+            font.draw(batch, "Friends on your network join with:  " + app.lanAddress(), width / 2 - 250,
+                    height / 2 - 168, 500, Align.center, false);
+        }
+        if (!lanNote.isEmpty()) {
+            font.draw(batch, lanNote, width / 2 - 250, height / 2 - 192, 500, Align.center, false);
         }
     }
 
@@ -678,12 +714,53 @@ final class NeoRpgGame extends ScreenAdapter {
         Gdx.input.setInputProcessor(null);
     }
 
+    /** Opens the running world to the network; the pause menu button and the lobby check both use it. */
+    String openToLan() {
+        return app.openLan(server);
+    }
+
+    private float guestClock;
+    private float seenFor;
+
+    /** For the two-client check: stay until the other player has been in view for a moment, show it, leave. */
+    private void guestSmoke(float delta) {
+        guestClock += delta;
+        seenFor = others.isEmpty() ? 0 : seenFor + delta;
+        if (System.getenv("NEORPG_WALK") != null) {
+            // Walk away from the spawn point for a second, so the others are not on top of us.
+            view.send(new ClientMessage.InputDir(guestClock > 1f && guestClock < 2f ? 1 : 0,
+                    guestClock > 3f && guestClock < 3.6f ? 1 : 0));
+        }
+        float stay = System.getenv("NEORPG_STAY") == null ? 1.5f : Float.parseFloat(System.getenv("NEORPG_STAY"));
+        if (seenFor > stay || guestClock > 14) {
+            System.out.println("[net] " + guest.name() + " is at " + view.interpolated(0).x() + "," + view.interpolated(0).y() + " and sees: "
+                    + others.stream().map(o -> o.name() + "/" + o.skin() + "/" + o.held() + "@" + o.x()).toList()
+                    + ", chat lines " + view.chat().size() + ", depth " + view.interpolated(0).z());
+            String shot = System.getenv("NEORPG_SHOT");
+            if (shot != null) {
+                Pixmap pixmap = Pixmap.createFromFrameBuffer(0, 0,
+                        Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight());
+                PixmapIO.writePNG(Gdx.files.absolute(shot), pixmap, -1, true);
+                pixmap.dispose();
+            }
+            Gdx.app.exit();
+        } else if (guestClock > 0.5f && guestClock < 0.6f) {
+            view.send(new ClientMessage.Chat("hello from " + guest.name()));
+        }
+    }
+
     /** Saves and closes the world. Textures and fonts belong to the app. */
     @Override
     public void dispose() {
         left = true;
         view.send(new ClientMessage.Leave());
-        server.close();
+        if (server != null) {
+            app.closeLan();
+            server.close();
+        } else {
+            guest.link().close();
+            com.officialgl.neorpg.core.Content.reset();
+        }
     }
 
     /** Scripted check run by --smoke: place blocks, walk, then dig down or open a panel. */

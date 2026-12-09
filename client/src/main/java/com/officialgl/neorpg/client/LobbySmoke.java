@@ -34,6 +34,22 @@ final class LobbySmoke {
             case 1 -> at(1.5f, () -> {
                 NeoRpgGame game = (NeoRpgGame) app.getScreen();
                 System.out.println("[lobby] playing, depth view ready: " + game.ready());
+                // Open to the network, then knock on the door like a friend would.
+                game.openToLan();
+                try {
+                    String address = app.lanAddress();
+                    var knock = com.officialgl.neorpg.server.NetConnection.open(
+                            com.officialgl.neorpg.core.net.ServerAddress.parse("127.0.0.1:" + address.substring(address.indexOf(':') + 1)), 3000);
+                    Object hello = null;
+                    for (int i = 0; i < 300 && hello == null; i++) {
+                        hello = knock.poll();
+                        Thread.sleep(10);
+                    }
+                    System.out.println("[lobby] LAN address " + address + ", a visitor heard: " + hello);
+                    knock.close();
+                } catch (Exception e) {
+                    System.out.println("[lobby] LAN check failed: " + e);
+                }
                 game.pause(true);
             });
             case 2 -> at(0.5f, () -> {
@@ -42,6 +58,15 @@ final class LobbySmoke {
             });
             case 3 -> at(0.5f, () -> {
                 shot("worlds");
+                app.lobby.showMultiplayer();
+                step = 11;
+            });
+            case 11 -> at(0.4f, () -> {
+                shot("multi");
+                app.lobby.showWorlds();
+                step = 12;
+            });
+            case 12 -> at(0.2f, () -> {
                 System.out.println("[lobby] menu takes input after leaving a world: " + app.lobby.hasInput());
                 try {
                     System.out.println("[lobby] listed: " + app.catalog.list().stream().map(WorldCatalog.Entry::folder).toList());
@@ -52,6 +77,7 @@ final class LobbySmoke {
                 WorldCatalog.Entry world = app.lobby.chosen();
                 app.lobby.rowClicked(world);
                 app.lobby.rowClicked(world);
+                step = 4;
             });
             case 4 -> at(1f, () -> {
                 NeoRpgGame game = (NeoRpgGame) app.getScreen();

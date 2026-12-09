@@ -35,6 +35,25 @@ public final class Config {
         Files.writeString(file.resolveSibling("profile.txt"), name.strip() + "\n", StandardCharsets.UTF_8);
     }
 
+    /** Servers joined lately, newest first. */
+    public List<String> servers() {
+        try {
+            Path list = file.resolveSibling("servers.txt");
+            return Files.exists(list) ? Files.readAllLines(list, StandardCharsets.UTF_8).stream().map(String::strip)
+                    .filter(line -> !line.isEmpty()).limit(5).toList() : List.of();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    public void rememberServer(String address) throws IOException {
+        List<String> all = new java.util.ArrayList<>(servers());
+        all.remove(address);
+        all.add(0, address);
+        Files.createDirectories(file.getParent());
+        Files.write(file.resolveSibling("servers.txt"), all.subList(0, Math.min(5, all.size())), StandardCharsets.UTF_8);
+    }
+
     /** Enabled resource pack ids, lowest priority first. */
     public List<String> resourcePacks() {
         try {

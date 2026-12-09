@@ -350,14 +350,54 @@ final class Lobby extends ScreenAdapter {
         table.add(button("Cancel", this::showWorlds)).size(320, 46).row();
     }
 
-    private void showMultiplayer() {
+    void showMultiplayer() {
         Table table = page("Multiplayer");
-        table.add(new Label("Coming later (milestone M3).", ui.text)).padBottom(20).row();
-        table.add(new Label("Official server:  " + OFFICIAL, ui.faint)).padBottom(24).row();
-        TextButton join = button("Join server", () -> { });
-        join.setDisabled(true);
-        table.add(join).size(320, 46).padBottom(8).row();
-        table.add(button("Back", this::showTitle)).size(320, 46).row();
+        Config config = new Config(app.catalog.home());
+        List<String> recent = config.servers();
+        TextField address = field(recent.isEmpty() ? "" : recent.get(0), 80);
+        TextField name = field(config.profileName(), 16);
+        table.add(new Label("Server address  (a friend's  192.168.0.5:25565)", ui.text)).left().padBottom(4).row();
+        table.add(address).size(440, 40).padBottom(10).row();
+        table.add(new Label("Your name  (what other players see)", ui.text)).left().padBottom(4).row();
+        table.add(name).size(440, 40).padBottom(12).row();
+        table.add(button("Join Server", () -> {
+            try {
+                config.setProfileName(name.getText().strip());
+                if (!address.getText().isBlank()) {
+                    config.rememberServer(address.getText().strip());
+                }
+            } catch (IOException e) {
+                message = "Could not save your choices: " + e.getMessage();
+            }
+            String problem = app.connect(address.getText(), name.getText().strip());
+            if (problem != null) {
+                reportJoin(problem);
+            }
+        })).size(440, 44).padBottom(6).row();
+        for (String old : recent) {
+            table.add(button(old, () -> address.setText(old))).size(440, 30).padBottom(3).row();
+        }
+        TextButton official = button("Official server  " + OFFICIAL + "  (coming in M4)", () -> { });
+        official.setDisabled(true);
+        table.add(official).size(440, 34).padTop(8).padBottom(8).row();
+        table.add(button("Back", this::showTitle)).size(440, 40).row();
+        note(table);
+        stage.setKeyboardFocus(address);
+    }
+
+    void showConnecting(String address) {
+        Table table = page("Connecting");
+        table.add(new Label("Connecting to " + address + " ...", ui.text)).padBottom(20).row();
+        table.add(button("Cancel", () -> {
+            app.cancelJoin();
+            showMultiplayer();
+        })).size(320, 44).row();
+    }
+
+    /** A join that did not work: say why on the multiplayer page. */
+    void reportJoin(String problem) {
+        message = problem;
+        showMultiplayer();
     }
 
     void showResourcePacks() {

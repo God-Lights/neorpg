@@ -4,6 +4,7 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.officialgl.neorpg.core.Item;
 import com.officialgl.neorpg.core.MobType;
+import com.officialgl.neorpg.server.Config;
 import com.officialgl.neorpg.server.GameServer;
 import com.officialgl.neorpg.server.WorldCatalog;
 import com.officialgl.neorpg.server.WorldStore;
@@ -18,6 +19,8 @@ public final class DesktopLauncher {
         boolean smoke = false;
         boolean checkLobby = false;
         String world = null;
+        String connect = null;
+        String name = null;
         for (String arg : args) {
             if (arg.equals("--smoke")) {
                 smoke = true;
@@ -25,13 +28,17 @@ public final class DesktopLauncher {
                 checkLobby = true;
             } else if (arg.startsWith("--world=")) {
                 world = arg.substring("--world=".length());
+            } else if (arg.startsWith("--connect=")) {
+                connect = arg.substring("--connect=".length());
+            } else if (arg.startsWith("--name=")) {
+                name = arg.substring("--name=".length());
             }
         }
         Path home = WorldStore.defaultHome();
         if ((smoke || checkLobby) && System.getenv("NEORPG_HOME") == null) {
             home = Files.createTempDirectory("neorpg-smoke"); // Never touch real saves.
         }
-        if (smoke && world == null) {
+        if (smoke && world == null && connect == null) {
             world = "default";
         }
         if (checkLobby) {
@@ -68,7 +75,8 @@ public final class DesktopLauncher {
         config.useVsync(!smoke && !checkLobby);
         config.setForegroundFPS(120);
         try {
-            new Lwjgl3Application(new NeoRpgApp(new WorldCatalog(home), running, server, smoke, checkLobby), config);
+            new Lwjgl3Application(new NeoRpgApp(new WorldCatalog(home), running, server, connect,
+                    name != null ? name : new Config(home).profileName(), smoke, checkLobby), config);
         } finally {
             GameServer open = running.get();
             if (open != null) {

@@ -135,11 +135,33 @@ Shift·Space로 단단한 곳을 뚫고 갈 때도 맞는 도구가 필요하다
 /opt/gradle/gradle-9.9.3/bin/gradle :client:run --args=--world=default
 ```
 
-전용 서버는 월드를 돌리고 저장만 한다. 접속은 M3부터.
+## 멀티플레이
+
+친구와 같은 네트워크(집 와이파이 등)에서 한 월드를 같이 할 수 있다.
+
+**방법 1: 내 게임을 열기.** 월드를 연 뒤 Esc → **Open to LAN**. 화면에 나오는 주소(예 `192.168.0.5:25565`)를 친구에게 알려준다. 주소를 직접 찾으려면 `hostname -I`.
+
+**방법 2: 창 없는 전용 서버.**
 
 ```bash
-/opt/gradle/gradle-9.9.3/bin/gradle :server:run
+/opt/gradle/gradle-9.9.3/bin/gradle :server:run --args="--world=default --port=25565"
 ```
+
+| 옵션 | 뜻 |
+|---|---|
+| `--world=이름` | 월드 폴더. 없으면 새로 만든다 |
+| `--port=번호` | 기본 25565 |
+| `--bind=주소` | `0.0.0.0` (기본, 같은 네트워크 모두) 또는 `127.0.0.1` (이 컴퓨터만) |
+| `--max=N` | 동시 접속 인원 (기본 8) |
+| `--seed=값` | 새로 만드는 월드의 시드 |
+
+**접속.** 타이틀 → Multiplayer → 주소와 이름을 넣고 Join Server. 이름은 영어 16자까지.
+
+- `Enter` 또는 `T`: 채팅. `Esc`: 취소.
+- 같은 이름은 처음 쓴 사람의 비밀 값(`config/identity.txt`에서 서버마다 따로 만들어진다)이 있어야만 쓸 수 있다. 이 파일을 잃어버리면 그 이름의 캐릭터에 다시 못 들어간다.
+- 서버가 행동 팩을 쓰는 월드라면 **같은 이름과 같은 버전의 팩**이 `behavior_packs/`에 있어야 한다. 팩을 내려받는 기능은 아직 없다. 모드(Lua)는 서버에서만 돌고 접속한 사람 컴퓨터에서는 실행되지 않는다.
+- 친구가 접속하지 못하면 방화벽을 확인한다: `sudo ufw status`. 켜져 있으면 `sudo ufw allow 25565/tcp`.
+- 서버는 WebSocket(`ws://주소:포트/server`)으로 통신한다. 공식 서버(`neorpg.officialgl.com/server`)는 M4에서 연결한다.
 
 ## 팩과 모드
 
