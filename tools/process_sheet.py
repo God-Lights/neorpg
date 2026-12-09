@@ -310,16 +310,51 @@ def process_tools(cells, args, out):
     print(f"{len(cutouts)} tool views, side scale {scales['side']:.3f}, upright scale {scales['upright']:.3f} -> {out}")
 
 
+# ---------------------------------------------------------------- items
+
+ITEM_NAMES = ("leaves,wheat,apple,bread,raw_meat,cooked_meat,broth,bottle,dirty_water,clean_water,"
+              "pure_water,hide,slime_gel,bone,wood")
+
+
+def process_items(cells, args, out):
+    """Icons in reading order, one name each (--names). All share one scale and palette."""
+    names = args.names.split(",") if args.names != ",".join(TOOL_NAMES) else ITEM_NAMES.split(",")
+    cutouts = {}
+    for index, name in enumerate(names):
+        cut = cut_out(cells[index // args.cols][index % args.cols])
+        if cut is None:
+            print(f"  note: no icon found for {name}", file=sys.stderr)
+            continue
+        x0, y0, x1, y1 = bbox(cut)
+        cutouts[name] = np.ascontiguousarray(cut[y0:y1, x0:x1])
+    scale = args.fill / max(max(c.shape[:2]) for c in cutouts.values())
+    frames = {}
+    for name, cut in cutouts.items():
+        size = (max(1, round(cut.shape[1] * scale)), max(1, round(cut.shape[0] * scale)))
+        canvas = Image.new("RGBA", (args.icon_size, args.icon_size))
+        small = shrink(cut, size)
+        canvas.alpha_composite(small, ((args.icon_size - size[0]) // 2, (args.icon_size - size[1]) // 2))
+        frames[name] = canvas
+    named = shared_palette(frames, args.colours)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, image in named.items():
+        image.save(out / f"{name}.png")
+    per_row = args.cols
+    grid = [[(n, named[n]) for n in list(named)[i:i + per_row]] for i in range(0, len(named), per_row)]
+    preview(grid, out / "preview.png", args.zoom)
+    print(f"{len(named)} icons, scale {scale:.3f}, {args.icon_size}x{args.icon_size}, {args.colours} colours -> {out}")
+
+
 # ---------------------------------------------------------------- main
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("kind", choices=("character", "tools"))
+    parser.add_argument("kind", choices=("character", "tools", "items"))
     parser.add_argument("sheet", type=Path)
     parser.add_argument("--cols", type=int, required=True)
     parser.add_argument("--rows", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--colours", type=int, default=24, help="size of the shared palette")
+    parser.add_argument("--colours", type=int, default=0, help="size of the shared palette (default 24, items 128)")
     parser.add_argument("--zoom", type=int, default=5, help="enlargement of preview.png")
     parser.add_argument("--height", type=int, default=64, help="character: height of the standing front view")
     parser.add_argument("--canvas-width", type=int, default=64)
@@ -327,16 +362,19 @@ def main():
     parser.add_argument("--names", default=",".join(TOOL_NAMES), help="tools: one per row, top to bottom")
     parser.add_argument("--side-size", type=int, default=24, help="tools: longest side of the slanted view")
     parser.add_argument("--upright-size", type=int, default=28, help="tools: longest side of the upright view")
+    parser.add_argument("--icon-size", type=int, default=32, help="items: square size of each icon")
+    parser.add_argument("--fill", type=int, default=28, help="items: longest side of the biggest icon")
     parser.add_argument("--grip-share", type=float, default=0.12, help="tools: grip distance from the pommel")
     args = parser.parse_args()
 
+    args.colours = args.colours or (128 if args.kind == "items" else 24)
     rgb = np.asarray(Image.open(args.sheet).convert("RGB"))
     bg = np.median(rgb[6:16, 6:16].reshape(-1, 3), axis=0)
     cells = find_cells(rgb, bg, args.cols, args.rows)
     cells = [[rgb[y0:y1, x0:x1] for x0, y0, x1, y1 in row] for row in cells]
     sizes = sorted({(c.shape[1], c.shape[0]) for row in cells for c in row})
     print(f"{args.sheet.name}: {rgb.shape[1]}x{rgb.shape[0]}, cells {sizes[:3]}{'...' if len(sizes) > 3 else ''}")
-    (process_character if args.kind == "character" else process_tools)(cells, args, args.out)
+    {"character": process_character, "tools": process_tools, "items": process_items}[args.kind](cells, args, args.out)
 
 
 if __name__ == "__main__":

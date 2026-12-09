@@ -201,6 +201,7 @@ HUD 아이콘: `heart, drumstick, water drop, each in 3 states: full, half, empt
    ```bash
    python3 tools/process_sheet.py character art/source/hero_v2.webp --cols 4 --rows 6 --out art/processed/hero
    python3 tools/process_sheet.py tools art/source/tools_v2.webp --cols 4 --rows 4 --out art/processed/tools
+   python3 tools/process_sheet.py items art/source/items_a.webp --cols 4 --rows 4 --out art/processed/items_a
    ```
 
    칸 찾기, 배경 지우기, 한 배율로 줄이기, 발과 몸통 위치 맞추기, 한 팔레트로 색 줄이기를 하고, 각 `out` 폴더에 `preview.png`(확대 미리보기)를 만든다. 도구 시트는 손잡이 위치가 든 `tools.properties`도 만든다. 캐릭터 시트의 왼쪽 모습은 오른쪽을 뒤집어 만든다.
