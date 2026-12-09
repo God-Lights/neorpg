@@ -72,6 +72,8 @@ public final class GameServer implements AutoCloseable {
         Pos chest;
         /** Over the network, so it has to prove who it is. */
         boolean remote;
+        /** What this connection must sign to prove who it is. */
+        String nonce = "";
         String address = "";
         String name = "";
         String skin = "";
@@ -190,11 +192,12 @@ public final class GameServer implements AutoCloseable {
      * The way in for someone over the network: it has to give a secret, and may not use the
      * host's own name.
      */
-    public Connection<ServerMessage, ClientMessage> connectRemote(String address) {
+    public Connection<ServerMessage, ClientMessage> connectRemote(String address, String nonce) {
         Loopback link = Loopback.create();
         Session session = new Session(link.server());
         session.remote = true;
         session.address = address;
+        session.nonce = nonce;
         sessions.add(session);
         return link.client();
     }
@@ -907,7 +910,7 @@ public final class GameServer implements AutoCloseable {
             return;
         }
         if (session.remote) {
-            String refusal = identify(id, join.secret());
+            String refusal = identify(id, join.secret(), session.nonce);
             if (refusal != null) {
                 session.connection.send(new ServerMessage.Rejected(refusal));
                 return;
@@ -960,28 +963,21 @@ public final class GameServer implements AutoCloseable {
      * Checks a network player against the save. The first join with a name claims it; after that
      * only the same secret gets in. @return why not, or null
      */
-    private String identify(String id, String secret) {
+    private String identify(String id, String proof, String nonce) {
         if (id.equals("local") || !REMOTE_ID.matcher(id).matches()) {
             return "that name is not available (use up to 16 letters, digits, _ or -)";
         }
-        if (secret == null || secret.length() < 16 || secret.length() > 128) {
-            return "this client did not give a secret";
-        }
-        String hash;
-        try {
-            hash = java.util.HexFormat.of().formatHex(
-                    java.security.MessageDigest.getInstance("SHA-256").digest(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
+        String key = Identity.verify(proof, nonce, id);
+        if (key == null) {
+            return "this client could not prove who it is (no valid signature for this connection)";
         }
         String known = data.secrets().get(id);
         if (known == null) {
-            data.secrets().put(id, hash);
+            data.secrets().put(id, key);
             dirty = true;
             return null;
         }
-        return java.security.MessageDigest.isEqual(known.getBytes(), hash.getBytes())
-                ? null : "that name belongs to someone else (wrong secret)";
+        return known.equals(key) ? null : "that name belongs to someone else (a different key)";
     }
 
     private ModHost loadMods() throws IOException {

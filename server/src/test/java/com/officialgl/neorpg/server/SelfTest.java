@@ -48,6 +48,9 @@ public final class SelfTest {
         palette();
         packFiles();
         Path home = Files.createTempDirectory("neorpg-test");
+        KEYS_A = home.resolve("player-a");
+        ID_A = new Identity(KEYS_A);
+        ID_B = new Identity(home.resolve("player-b"));
         try {
             serverAndSave(home);
             corruptSave(home);
@@ -58,6 +61,8 @@ public final class SelfTest {
             together(home.resolve("together"));
             codec();
             sockets(home.resolve("sockets"));
+            identity(home.resolve("identity"));
+            greeting(home.resolve("greeting"));
             generationUnchanged();
             fourthSave(home);
             packFinding(home.resolve("packhome"));
@@ -1048,7 +1053,7 @@ public final class SelfTest {
     private static void codec() throws Exception {
         World small = new World(8, 8, 2);
         TileCodec.Encoded encoded = TileCodec.encode(small);
-        List<ClientMessage> asked = List.of(new ClientMessage.Join("Ann", "Ann", SECRET_A, "mage"),
+        List<ClientMessage> asked = List.of(new ClientMessage.Join("Ann", "Ann", "ed25519:x:y", "mage"),
                 new ClientMessage.SetSkin("knight"), new ClientMessage.Chat("hi"), new ClientMessage.InputDir(1, -1),
                 new ClientMessage.SelectSlot(3), new ClientMessage.StartMining(1, 2, 3), new ClientMessage.StopMining(),
                 new ClientMessage.PlaceTile(1, 2, 0), new ClientMessage.ChangeLayer(1, 0),
@@ -1060,7 +1065,7 @@ public final class SelfTest {
         for (ClientMessage message : asked) {
             roundTrip(Codec.CLIENT, message);
         }
-        List<ServerMessage> told = List.of(new ServerMessage.Hello(Protocol.VERSION, List.of("marble@1.0")),
+        List<ServerMessage> told = List.of(new ServerMessage.Hello(Protocol.VERSION, List.of("marble@1.0"), "abc123"),
                 new ServerMessage.Welcome("Ann", encoded), new ServerMessage.Rejected("no"),
                 new ServerMessage.Roster(List.of(new ServerMessage.Person("local", "Boss"))),
                 new ServerMessage.ChatLine("x"),
@@ -1144,6 +1149,75 @@ public final class SelfTest {
             out.write('?'); // still open
         }
         return out.toByteArray();
+    }
+
+    private static void identity(Path home) throws Exception {
+        World field = new World(48, 48, 2);
+        try (WorldStore store = WorldStore.open(home, "keys")) {
+            store.save(new WorldStore.Data(1, field, new java.util.LinkedHashMap<>()));
+        }
+        GameServer first = new GameServer(WorldStore.open(home, "keys"), 41);
+        first.setNaturalSpawns(false);
+        ClientView ann = remote(first, "Ann", ID_A);
+        ClientView old = new ClientView(first.connectRemote("somewhere", "nonce-one"));
+        String proofForOne = ID_B.proof("nonce-one", "Zed");
+        first.tick();
+        ann.receive();
+        check(ann.ready() && ann.lost() == null, "the first join claims the name");
+        first.close();
+
+        // After a restart, from another address, with the same key: welcome back. Another key: no.
+        GameServer second = new GameServer(WorldStore.open(home, "keys"), 42);
+        second.setNaturalSpawns(false);
+        ClientView thief = remote(second, "Ann", ID_B); // first in line, so only its key is in question
+        String n = nonce();
+        ClientView back = new ClientView(second.connectRemote("a-different-address:9999", n));
+        back.send(new ClientMessage.Join("Ann", "Ann", ID_A.proof(n, "Ann"), "mage"));
+        String stale = nonce();
+        ClientView replay = new ClientView(second.connectRemote("x", nonce()));
+        replay.send(new ClientMessage.Join("Cat", "Cat", ID_A.proof(stale, "Cat"), "mage")); // signed for another connection
+        String m = nonce();
+        ClientView renamed = new ClientView(second.connectRemote("x", m));
+        renamed.send(new ClientMessage.Join("Eve", "Eve", ID_A.proof(m, "Ann"), "mage")); // signed for another name
+        ClientView reserved = new ClientView(second.connectRemote("x", m));
+        reserved.send(new ClientMessage.Join("local", "x", ID_A.proof(m, "local"), "mage"));
+        for (int i = 0; i < 3; i++) {
+            second.tick();
+        }
+        for (ClientView view : new ClientView[] {back, thief, replay, renamed, reserved}) {
+            view.receive();
+        }
+        check(back.ready() && back.lost() == null, "the same key is recognised again, from anywhere");
+        check(thief.lost() != null && thief.lost().contains("someone else"), "another key is refused: " + thief.lost());
+        check(replay.lost() != null && replay.lost().contains("could not prove"), "a proof for another connection is refused");
+        check(renamed.lost() != null && renamed.lost().contains("could not prove"), "a proof for another name is refused");
+        check(reserved.lost() != null && reserved.lost().contains("not available"), "the host's name stays reserved");
+        second.close();
+        // The key lives in a file and survives: a second Identity object reads the same player.
+        check(new Identity(KEYS_A).proof("x", "Ann").split(":")[1]
+                .equals(ID_A.proof("x", "Ann").split(":")[1]), "the same key file means the same player");
+        check(Identity.verify(proofForOne, "nonce-one", "Zed") != null && Identity.verify("junk", "n", "Zed") == null
+                && Identity.verify(proofForOne, "other-nonce", "Zed") == null, "verification");
+    }
+
+    /** What a client does with a server's greeting. */
+    private static void greeting(Path home) throws IOException {
+        copyTree(Path.of("../examples/behavior_packs/marble"), home.resolve("behavior_packs/marble"));
+        int tiles = Tile.values().length;
+        GuestSetup.Outcome wrong = GuestSetup.accept(new ServerMessage.Hello(Protocol.VERSION + 1, List.of(), "n"), home);
+        check(wrong.problem() != null && wrong.problem().contains("version"), "a different protocol is refused: " + wrong.problem());
+        GuestSetup.Outcome missing = GuestSetup.accept(new ServerMessage.Hello(Protocol.VERSION, List.of("nothing@1.0"), "n"), home);
+        check(missing.problem() != null && missing.problem().contains("nothing@1.0"), "a missing pack is named");
+        GuestSetup.Outcome oldVersion = GuestSetup.accept(new ServerMessage.Hello(Protocol.VERSION, List.of("marble@9.9"), "n"), home);
+        check(oldVersion.problem() != null && oldVersion.problem().contains("you have version 1.0"), "a wrong version is explained");
+        check(!Content.modified() && Tile.values().length == tiles, "a refusal leaves nothing installed");
+        GuestSetup.Outcome fine = GuestSetup.accept(new ServerMessage.Hello(Protocol.VERSION, List.of("marble@1.0"), "n"), home);
+        check(fine.problem() == null && fine.packs().size() == 1 && Content.findTile("marble:marble") != null, "the right pack installs");
+        GuestSetup.Outcome busy = GuestSetup.accept(new ServerMessage.Hello(Protocol.VERSION, List.of("marble@1.0"), "n"), home);
+        check(busy.problem() != null && busy.problem().contains("still open"), "no second set of packs");
+        Content.reset();
+        check(GuestSetup.accept(new ServerMessage.Hello(Protocol.VERSION, List.of(), "n"), home).problem() == null,
+                "no packs needed");
     }
 
     private static final String WS_REQUEST = "GET %s HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -1247,9 +1321,12 @@ public final class SelfTest {
             NetConnection bob = NetConnection.open(ServerAddress.parse("127.0.0.1:" + port), 3000);
             ServerMessage hello = waitFor(ann);
             check(hello instanceof ServerMessage.Hello h && h.protocol() == Protocol.VERSION && h.packs().isEmpty(), "hello");
-            waitFor(bob);
-            ann.send(new ClientMessage.Join("Ann", "Ann", SECRET_A, "mage"));
-            bob.send(new ClientMessage.Join("Bob", "Bob", SECRET_B, "knight"));
+            ServerMessage bobsHello = waitFor(bob);
+            ServerMessage.Hello annHello = (ServerMessage.Hello) hello;
+            ServerMessage.Hello bobHello = (ServerMessage.Hello) bobsHello;
+            check(!annHello.nonce().isEmpty() && !annHello.nonce().equals(bobHello.nonce()), "a new nonce for every connection");
+            ann.send(new ClientMessage.Join("Ann", "Ann", ID_A.proof(annHello.nonce(), "Ann"), "mage"));
+            bob.send(new ClientMessage.Join("Bob", "Bob", ID_B.proof(bobHello.nonce(), "Bob"), "knight"));
             ClientView annView = new ClientView(ann);
             ClientView bobView = new ClientView(bob);
             long until = System.currentTimeMillis() + 5000;
@@ -1313,12 +1390,19 @@ public final class SelfTest {
         throw new AssertionError("nothing arrived");
     }
 
-    private static final String SECRET_A = "a".repeat(32);
-    private static final String SECRET_B = "b".repeat(32);
+    /** Two players, each with their own key, like two people's config folders. */
+    private static Path KEYS_A;
+    private static Identity ID_A;
+    private static Identity ID_B;
 
-    private static ClientView remote(GameServer server, String id, String secret) {
-        ClientView view = new ClientView(server.connectRemote("test"));
-        view.send(new ClientMessage.Join(id, id, secret, "mage"));
+    private static String nonce() {
+        return Long.toHexString(new java.util.Random().nextLong()) + Long.toHexString(System.nanoTime());
+    }
+
+    private static ClientView remote(GameServer server, String id, Identity who) throws IOException {
+        String nonce = nonce();
+        ClientView view = new ClientView(server.connectRemote("test", nonce));
+        view.send(new ClientMessage.Join(id, id, who.proof(nonce, id), "mage"));
         return view;
     }
 
@@ -1332,8 +1416,8 @@ public final class SelfTest {
         server.setNaturalSpawns(false);
         ClientView host = new ClientView(server.connect());
         host.send(new ClientMessage.Join("local", "Boss", "", "knight"));
-        ClientView ann = remote(server, "Ann", SECRET_A);
-        ClientView bob = remote(server, "Bob", SECRET_B);
+        ClientView ann = remote(server, "Ann", ID_A);
+        ClientView bob = remote(server, "Bob", ID_B);
         ticks(server, host, 5);
         ann.receive();
         bob.receive();
@@ -1380,7 +1464,7 @@ public final class SelfTest {
         check(bob.lost() == null, "leaving is not an error");
         ann.receive();
         check(ann.chat().get(ann.chat().size() - 1).equals("Bob left the game"), "others are told: " + ann.chat());
-        ClientView ghost = new ClientView(server.connectRemote("x"));
+        ClientView ghost = new ClientView(server.connectRemote("x", "n"));
         ghost.send(new ClientMessage.Leave());
         ticks(server, host, 1);
         check(ghost.lost() == null, "a connection that leaves before joining is simply gone");
@@ -1389,21 +1473,22 @@ public final class SelfTest {
         // Identity: the name belongs to the first secret that used it, also after a restart.
         GameServer again = new GameServer(WorldStore.open(home, "party"), 22);
         again.setNaturalSpawns(false);
-        ClientView impostor = remote(again, "Ann", SECRET_B);
-        ClientView local = remote(again, "local", SECRET_A);
-        ClientView shortSecret = remote(again, "Cy", "short");
-        ClientView weird = remote(again, "bad name!", SECRET_A);
-        ClientView real = remote(again, "Ann", SECRET_A);
-        ClientView twin = remote(again, "Ann", SECRET_A);
+        ClientView impostor = remote(again, "Ann", ID_B);
+        ClientView local = remote(again, "local", ID_A);
+        ClientView shortSecret = new ClientView(again.connectRemote("test", nonce()));
+        shortSecret.send(new ClientMessage.Join("Cy", "Cy", "short", "mage"));
+        ClientView weird = remote(again, "bad name!", ID_A);
+        ClientView real = remote(again, "Ann", ID_A);
+        ClientView twin = remote(again, "Ann", ID_A);
         ClientView hostAgain = new ClientView(again.connect());
         hostAgain.send(new ClientMessage.Join("local", "Ann", "", ""));
         ticks(again, hostAgain, 3);
         for (ClientView refused : new ClientView[] {impostor, local, shortSecret, weird, twin}) {
             refused.receive();
         }
-        check(impostor.lost().contains("belongs to someone else"), "wrong secret: " + impostor.lost());
+        check(impostor.lost().contains("belongs to someone else"), "a different key: " + impostor.lost());
         check(local.lost().contains("not available"), "the host's name is reserved: " + local.lost());
-        check(shortSecret.lost().contains("secret"), "no secret");
+        check(shortSecret.lost().contains("could not prove"), "no valid proof: " + shortSecret.lost());
         check(weird.lost() != null, "bad names refused");
         check(twin.lost().contains("already in use"), "one at a time: " + twin.lost());
         real.receive();
@@ -1416,14 +1501,14 @@ public final class SelfTest {
         // Too many requests at once, and a client that never reads.
         GameServer flooded = new GameServer(WorldStore.open(home, "flood"), 23);
         flooded.setNaturalSpawns(false);
-        ClientView spammer = remote(flooded, "Spam", SECRET_A);
+        ClientView spammer = remote(flooded, "Spam", ID_A);
         for (int i = 0; i < 700; i++) {
             spammer.send(new ClientMessage.InputDir(1, 0));
         }
         flooded.tick();
         spammer.receive();
         check(spammer.lost() != null && spammer.lost().contains("too slow"), "flood: " + spammer.lost());
-        ClientView deaf = remote(flooded, "Deaf", SECRET_B);
+        ClientView deaf = remote(flooded, "Deaf", ID_B);
         for (int i = 0; i < 4500; i++) {
             flooded.tick();
         }

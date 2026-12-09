@@ -5,7 +5,8 @@ import java.util.List;
 
 public sealed interface ServerMessage {
     /** The first thing a network client hears: the rules of the conversation and the packs in use. */
-    record Hello(int protocol, List<String> packs) implements ServerMessage {
+    /** @param nonce a fresh random value for this connection, which the client signs to prove who it is */
+    record Hello(int protocol, List<String> packs, String nonce) implements ServerMessage {
     }
 
     record Welcome(String playerId, TileCodec.Encoded world) implements ServerMessage {

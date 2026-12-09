@@ -4,12 +4,9 @@ import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
-import com.officialgl.neorpg.core.Content;
-import com.officialgl.neorpg.core.net.Protocol;
 import com.officialgl.neorpg.core.net.ServerAddress;
 import com.officialgl.neorpg.core.net.ServerMessage;
-import com.officialgl.neorpg.core.packs.Manifest;
-import com.officialgl.neorpg.server.BehaviorPacks;
+import com.officialgl.neorpg.server.GuestSetup;
 import com.officialgl.neorpg.server.Config;
 import com.officialgl.neorpg.server.Identity;
 import com.officialgl.neorpg.server.Lan;
@@ -148,13 +145,11 @@ final class NeoRpgApp extends Game {
             return "";
         }
         try {
+            // Always the same port: it is what friends type, and it must not change between sessions.
             lan = new NetServer(server, java.net.InetAddress.getByName("0.0.0.0"), ServerAddress.DEFAULT_PORT, 8);
         } catch (IOException e) {
-            try {
-                lan = new NetServer(server, java.net.InetAddress.getByName("0.0.0.0"), 0, 8); // any free port
-            } catch (IOException again) {
-                return "Could not open to the network: " + again.getMessage();
-            }
+            return "Could not open to the network: port " + ServerAddress.DEFAULT_PORT
+                    + " is already in use (is a server already running?)";
         }
         List<String> addresses = Lan.addresses();
         lanAddress = (addresses.isEmpty() ? "your-ip" : addresses.get(0)) + ":" + lan.port();
@@ -236,25 +231,28 @@ final class NeoRpgApp extends Game {
         if (message instanceof ServerMessage.Hello hello) {
             NetConnection link = joining;
             joining = null;
-            String problem = acceptHello(hello);
-            if (problem != null) {
-                link.close();
-                lobby.reportJoin(problem);
-                return;
-            }
+            String id = joiningName.replace(' ', '_');
+            String proof;
             try {
-                URI uri = ServerAddress.parse(joiningAddress);
-                String secret = new Identity(catalog.home()).secretFor(uri);
-                String id = joiningName.replace(' ', '_');
-                String name = joiningName;
-                pending = () -> {
-                    useArt(guestPacks);
-                    setScreen(new NeoRpgGame(this, null, new NeoRpgGame.Guest(link, id, name, secret), smoke));
-                };
+                // Prove who we are first: nothing is installed yet, so a failure leaves nothing behind.
+                proof = new Identity(catalog.home()).proof(hello.nonce(), id);
             } catch (IOException e) {
                 link.close();
-                lobby.reportJoin("Cannot read your identity file: " + e.getMessage());
+                lobby.reportJoin(e.getMessage());
+                return;
             }
+            GuestSetup.Outcome outcome = GuestSetup.accept(hello, catalog.home());
+            if (outcome.problem() != null) {
+                link.close();
+                lobby.reportJoin(outcome.problem());
+                return;
+            }
+            guestPacks = outcome.packs();
+            String name = joiningName;
+            pending = () -> {
+                useArt(guestPacks);
+                setScreen(new NeoRpgGame(this, null, new NeoRpgGame.Guest(link, id, name, proof), smoke));
+            };
         } else if (message instanceof ServerMessage.Rejected rejected) {
             joining.close();
             joining = null;
@@ -267,38 +265,7 @@ final class NeoRpgApp extends Game {
 
     private List<PackCatalog.Pack> guestPacks = List.of();
 
-    /** Checks the protocol and that we have exactly the packs the server runs, and installs them. */
-    private String acceptHello(ServerMessage.Hello hello) {
-        if (hello.protocol() != Protocol.VERSION) {
-            return "This server speaks version " + hello.protocol() + " and this game version " + Protocol.VERSION
-                    + ". One of you needs to update.";
-        }
-        guestPacks = List.of();
-        if (hello.packs().isEmpty()) {
-            return null;
-        }
-        PackCatalog.Result have = new PackCatalog(catalog.home()).find(Manifest.Type.BEHAVIOR);
-        List<PackCatalog.Pack> ordered = new java.util.ArrayList<>();
-        for (String label : hello.packs()) {
-            String[] parts = label.split("@", 2);
-            PackCatalog.Pack pack = have.packs().stream().filter(p -> p.id().equals(parts[0])).findFirst().orElse(null);
-            if (pack == null || parts.length < 2 || !pack.manifest().version().equals(parts[1])) {
-                return "The server needs the behavior pack \"" + label + "\" in your behavior_packs folder"
-                        + (pack == null ? "." : " (you have version " + pack.manifest().version() + ").");
-            }
-            ordered.add(pack);
-        }
-        if (Content.modified()) {
-            return "Another world with packs is still open.";
-        }
-        try {
-            BehaviorPacks.install(ordered);
-        } catch (IllegalArgumentException e) {
-            return "A pack could not be loaded: " + e.getMessage();
-        }
-        guestPacks = ordered;
-        return null;
-    }
+
 
     /** Saves and leaves the current world, and shows why on the world list. */
     void leaveWorld(String reason) {

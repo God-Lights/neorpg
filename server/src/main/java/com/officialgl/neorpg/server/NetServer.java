@@ -30,9 +30,12 @@ public final class NetServer implements AutoCloseable {
     }
 
     private WebSocketServer.Listener open(WebSocketServer.Connection socket) {
-        Connection<ServerMessage, ClientMessage> link = game.connectRemote(socket.address());
+        byte[] random = new byte[16];
+        new java.security.SecureRandom().nextBytes(random);
+        String nonce = java.util.HexFormat.of().formatHex(random);
+        Connection<ServerMessage, ClientMessage> link = game.connectRemote(socket.address(), nonce);
         // Rules of the conversation first, so a client can check them before it reads a world.
-        send(socket, new ServerMessage.Hello(Protocol.VERSION, game.packLabels()));
+        send(socket, new ServerMessage.Hello(Protocol.VERSION, game.packLabels(), nonce));
         Thread.ofVirtual().name("neorpg-writer").start(() -> pump(socket, link));
         long[] window = {System.nanoTime(), 0};
         return new WebSocketServer.Listener() {

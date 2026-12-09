@@ -8,18 +8,34 @@
 - **지금 게임에 없는 것: 걷기·휘두르기 애니메이션 프레임.** 지금은 정지 그림 4방향(앞·옆·뒤)에 위아래 흔들림만 있다. 프레임 시트를 받으면 슬라이서와 렌더러를 고친다.
 - **아이템 들기가 부자연스러운 이유:** 손에 도구 그림을 겹쳐 그리기 때문이다. 해결책은 (1) 캐릭터가 **물건을 쥘 수 있는 손 모양**으로 그려지고, (2) 도구마다 **손잡이 위치를 같은 곳**에 두는 것이다. 아래 프롬프트에 반영했다.
 - 지난번에 잘 된 조건: **단색 어두운 배경, 칸마다 하나, 서로 겹치지 않기, 워터마크 없는 구석, 캐릭터는 아무것도 들지 않기.**
-- 해상도: 정사각 2048×2048 한 장에 한 종류만. 한 장에 너무 많이 넣으면 뭉개진다.
+- 각 프롬프트의 `[공통 문구 A]` 또는 `[공통 문구 B]` 자리에는 바로 아래 "공통 문구 두 가지"의 해당 글을 **그대로 붙여 넣는다.**
+- 한 장에 한 종류만. 너무 많이 넣으면 뭉개진다. **칸이 정사각형이 되도록** 시트마다 **가로세로 비율**을 정해 두었다(캐릭터는 세로로 긴 2:3). 생성기가 지원하는 크기 중 그 비율에 가까운 것을 고른다. 칸이 직사각형이 되면 캐릭터가 눌려 보인다.
 
-## 공통 문구 (모든 프롬프트 맨 앞에 붙인다)
+## 공통 문구 두 가지
+
+**A. 스프라이트용** (캐릭터, 도구, 아이템, 세워 두는 물건, 몹)
 
 ```
 Pixel art game asset sheet for a top-down 2D sandbox RPG with a fantasy + steampunk/technology mood
 (brass gears, glowing cyan mana crystals, leather, steel, mossy stone). Crisp hand-placed pixels,
 limited palette, dark 1px outlines, light coming from the upper left, soft consistent shading.
 NO anti-aliasing blur, NO gradients, NO painterly look, NO text, NO labels, NO watermark or logo
-anywhere. Flat solid dark slate-blue background (#23262d) between the cells.
-Every item sits alone in its own equal square cell, centered, never touching the cell edges or
-other items. Cells are separated by thin dark grid lines. Square 2048x2048 image.
+anywhere. Flat solid dark slate-blue background (#23262d).
+The sheet is a regular grid of EQUAL SQUARE cells separated by thin dark grid lines. Each subject sits
+alone in its cell, centered, with a margin of empty background around it, never touching the cell
+edges or neighbouring cells. Count the cells and make exactly the number requested.
+```
+
+**B. 타일용** (바닥과 벽 텍스처)
+
+```
+Pixel art seamless tileable textures for a top-down 2D game with a fantasy + steampunk mood.
+Crisp hand-placed pixels, limited palette, light from the upper left, NO anti-aliasing blur, NO
+gradients, NO text, NO labels, NO watermark. The sheet is a regular grid of EQUAL SQUARE cells
+separated by 4px dark lines. Each texture fills its WHOLE cell edge to edge: NO border, NO frame, NO
+drop shadow, NO background showing, and it tiles seamlessly with itself on all four sides (the left
+edge continues into the right edge, the top into the bottom). Subtle variation only, no single large
+focal feature. Count the cells and make exactly the number requested.
 ```
 
 ## 1. 캐릭터 (걷기 애니메이션 포함)
@@ -28,13 +44,14 @@ other items. Cells are separated by thin dark grid lines. Square 2048x2048 image
 **스킨 하나당 시트 한 장**으로 만드는 것을 추천한다 (일관성이 훨씬 좋다).
 
 ```
-[공통 문구]
+[공통 문구 A]
+Image aspect ratio 2:3 (portrait).
 Character sprite sheet of ONE chibi adventurer: a goggles-wearing explorer with brown hair, teal-lensed
 brass goggles on the forehead, grey-green scarf, brown leather vest, tan sleeves, brown gloves and boots.
 Proportions: big head, small body, about 3 heads tall, same size in every cell.
 Grid: 4 columns x 6 rows of equal cells.
 Columns = facing direction, left to right: FRONT (facing the viewer), SIDE facing RIGHT, SIDE facing LEFT, BACK.
-Rows = animation, top to bottom:
+Rows = animation, top to bottom (exactly 6 rows):
  row 1: idle (standing, relaxed),
  row 2: walk frame 1 (left foot forward, arms swinging opposite),
  row 3: walk frame 2 (feet together mid-step, body slightly raised),
@@ -56,7 +73,8 @@ No weapons, no tools, no backpack extras that stick out of the silhouette.
 ## 2. 도구와 손에 드는 물건 (같은 손잡이 위치)
 
 ```
-[공통 문구]
+[공통 문구 A]
+Image aspect ratio 1:1 (square).
 Tool sheet. 4 columns x 4 rows. Rows: pickaxe, sword, axe, shovel.
 Columns: (1) held diagonally pointing UP-RIGHT, (2) the same tool pointing UP-LEFT (mirror image),
 (3) held UPRIGHT pointing straight up, (4) a flat icon version for an inventory slot, drawn large and centered.
@@ -70,52 +88,75 @@ brass bands, steel heads, the sword has a glowing cyan runed blade and a brass c
 
 ## 3. 아이템 아이콘 (인벤토리·핫바·바닥·손)
 
-14개씩 두 장으로 나누는 것을 추천.
+15개씩 두 장으로 나눈다.
 
 ```
-[공통 문구]
-Inventory item icons. 4 columns x 4 rows of equal cells, one item per cell, drawn large (filling about
-70% of the cell), with a thick dark outline so it still reads when shrunk to 16x16 pixels.
-Sheet A, left to right and top to bottom: leaves (a small bunch of green leaves), wheat (golden ears),
+[공통 문구 A]
+Image aspect ratio 1:1 (square). 4 columns x 4 rows = 16 cells.
+Inventory item icons, one item per cell, drawn large (filling about 70% of the cell), with a thick
+dark outline so it still reads when shrunk to 16x16 pixels.
+Items, left to right and top to bottom: leaves (a small bunch of green leaves), wheat (golden ears),
 apple, loaf of bread, raw meat (red steak with a bone), cooked meat (browned, with a bone), bowl of bone
 broth, empty glass bottle with a cork, bottle of murky brown dirty water, bottle of clear blue clean water,
-bottle of glowing cyan pure water, animal hide (tan leather piece), green slime gel blob, white bone, log of wood.
-(the last cell empty)
-Sheet B: coal lump, copper ore chunk, iron ore chunk, glowing cyan mana crystal cluster, mushroom (small
-glowing teal-capped one), wooden planks (stack of 3), cobblestone, stone brick, metal plate, rune stone tile
-with a glowing cyan rune, brass gear block, dirt clod, workbench, chest, campfire.
+bottle of glowing cyan pure water, animal hide (tan leather piece), green slime gel blob, white bone,
+log of wood. The 16th cell stays empty.
+```
+
+```
+[공통 문구 A]
+Image aspect ratio 1:1 (square). 4 columns x 4 rows = 16 cells.
+Inventory item icons, one item per cell, drawn large (filling about 70% of the cell), with a thick
+dark outline so it still reads when shrunk to 16x16 pixels.
+Items, left to right and top to bottom: coal lump, copper ore chunk, iron ore chunk, glowing cyan mana
+crystal cluster, small glowing teal-capped mushroom, wooden planks (stack of 3), cobblestone,
+stone brick, metal plate, rune stone tile with a glowing cyan rune, brass gear block, dirt clod,
+workbench, chest, campfire. The 16th cell stays empty.
 ```
 
 ## 4. 블록 타일 (이어붙여도 티 안 나게)
 
+타일은 세 장으로 나눈다. 모두 정사각형(1:1) 4×4 칸이고, **한 줄이 한 종류**다: 1~3열은 서로 다른 변형 3개, 4열은 비워 둔다.
+
 ```
-[공통 문구]
-Seamless tileable floor and wall textures, top-down. Each cell is a perfectly square flat texture that
-fills the WHOLE cell edge to edge with NO border, NO shadow, NO frame and no background showing, and tiles
-seamlessly with itself on all four sides (the left edge continues into the right edge, the top into the
-bottom). Subtle variation only, no single large focal feature, no flowers bigger than a few pixels.
-Make 3 DIFFERENT variants of each, in 3 columns, so repeats are hard to notice. Rows, top to bottom:
-1 grass, 2 dirt with small pebbles, 3 cobblestone path, 4 wooden planks (horizontal), 5 tan brick wall,
-6 grey stone brick wall, 7 riveted metal plate, 8 dark cracked cave rock (underground stone),
-9 glowing blue water surface, 10 floor of runic cyan glyph tiles.
+[공통 문구 B]
+Image aspect ratio 1:1 (square). 4 columns x 4 rows = 16 cells. Each ROW is one material. In each row,
+columns 1-3 are three DIFFERENT variants of that material (so repeats are hard to notice) and column 4
+is left as plain flat background.
+Rows, top to bottom: grass; dirt with small pebbles; cobblestone path; horizontal wooden planks.
 ```
 
-물은 움직임이 필요하면 별도 시트: `water, 4 frames of a gentle ripple, same tileable rules, frames in 4 columns`.
+```
+[공통 문구 B]
+Image aspect ratio 1:1 (square). 4 columns x 4 rows = 16 cells. Each ROW is one material. In each row,
+columns 1-3 are three DIFFERENT variants of that material (so repeats are hard to notice) and column 4
+is left as plain flat background.
+Rows, top to bottom: tan brick wall; grey stone brick wall; riveted metal plate; dark cracked cave rock (underground stone).
+```
+
+```
+[공통 문구 B]
+Image aspect ratio 1:1 (square). 4 columns x 4 rows = 16 cells.
+Row 1: glowing blue water surface, 4 different tileable variants.
+Row 2: floor of runic cyan glyph tiles, 3 different variants, column 4 plain background.
+Rows 3 and 4: the water again as 8 animation frames of a gentle ripple, frames 1-4 in row 3 and frames 5-8 in
+row 4; each frame tileable, and frame 8 flows back into frame 1 as a smooth loop.
+```
 
 ## 5. 세워 두는 것들 (투명하게 오려낼 것)
 
 나무, 광석, 가구는 바닥 위에 서 있는 물체라서 **배경이 단색이어야 오려내기 쉽다**.
 
 ```
-[공통 문구]
+[공통 문구 A]
+Image aspect ratio 1:1 (square). 4 columns x 4 rows = 16 cells.
 Standing objects for a top-down game, each seen slightly from the front, base on the ground, with a
-soft dark contact shadow directly under it. 4 columns x 4 rows, one object per cell, same scale family
+soft dark contact shadow directly under it. One object per cell, same scale family
 (a tree is about 2 tiles tall, furniture about 1 tile, ores about 1 tile).
-Objects: pine tree, pine tree (different shape), young pine tree, bushy pine tree; coal ore in rock,
-copper ore in rock, iron ore in rock, mana crystal cluster in rock; workbench with tools, closed wooden
-chest, open wooden chest, campfire with flames; leaf-filtered water purifier (wooden frame with leaves
-and a drip basin), advanced steampunk purifier (brass pipes, glowing cyan chamber), wheat plants,
-glowing teal mushrooms.
+Objects, left to right and top to bottom: pine tree, pine tree (different shape), young pine tree,
+bushy pine tree; coal ore in rock, copper ore in rock, iron ore in rock, mana crystal cluster in rock;
+workbench with tools, closed wooden chest, open wooden chest, campfire with flames;
+leaf-filtered water purifier (wooden frame with leaves and a drip basin), advanced steampunk purifier
+(brass pipes, glowing cyan chamber), wheat plants, glowing teal mushrooms.
 ```
 
 ## 6. 몹 (걷기 포함)
@@ -123,11 +164,12 @@ glowing teal mushrooms.
 몹마다 한 장.
 
 ```
-[공통 문구]
+[공통 문구 A]
+Image aspect ratio 1:1 (square).
 Creature sprite sheet of ONE creature: a stocky brown wild boar with small tusks and a pink snout.
-4 columns x 5 rows. Columns = facing: FRONT, SIDE facing RIGHT, SIDE facing LEFT, BACK.
-Rows: idle, walk frame 1, walk frame 2, walk frame 3, walk frame 4 (a smooth looping 4-frame walk
-cycle), feet on the same baseline in every cell, body centered.
+4 columns x 4 rows = 16 cells. Columns = facing: FRONT, SIDE facing RIGHT, SIDE facing LEFT, BACK.
+Rows = frames 1 to 4 of a smooth looping walk cycle (frame 1 is also the standing pose; frame 4 flows
+back into frame 1). Feet on the same baseline in every cell, body centered, same size in every cell.
 ```
 
 - slime: `a bouncing green slime with a glossy highlight and two dot eyes`; 걷기 대신 `squash and stretch hop`, 4프레임.
@@ -136,7 +178,8 @@ cycle), feet on the same baseline in every cell, body centered.
 ## 7. 효과·UI (선택)
 
 ```
-[공통 문구]
+[공통 문구 A]
+Image aspect ratio 1:1 (square). 4 columns x 2 rows, 5 cells used.
 Effects strip: block-breaking crack overlay in 5 progressive stages (a few thin cracks growing to many),
 black cracks on a transparent-looking flat background, each stage in its own square cell.
 ```
